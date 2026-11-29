@@ -55,6 +55,11 @@ import java.util.Locale;
  * The wrist: the game rotation vector (gyro and accelerometer, no compass, so no drift
  * from metal on stage) as a quaternion, 10 times a second while waiting and 50 while live.
  * Keystone does all the maths, so the feel can change with a Keystone update alone.
+ *
+ * Battery (0.6.14): everything that keeps the watch awake (the wake lock, the Wi-Fi locks
+ * and the motion sensor) only runs while connected to Keystone. The sensor reads 10 times a
+ * second until C is held and 50 while live. Without Keystone the search slows down after a
+ * minute, and after ten minutes the app goes to sleep until you open it or tap it.
  */
 public final class WristService extends Service implements SensorEventListener {
     static final int TCP_PORT = 47801, UDP_PORT = 47800;
@@ -79,6 +84,7 @@ public final class WristService extends Service implements SensorEventListener {
         volatile String updErr = "";
         volatile boolean updScreen, updLater;
         volatile long updatedUntil;      // the UPDATED screen after Android restarts the app
+        volatile boolean asleep;         // gave up looking for Keystone to save the battery (0.6.14)
     }
     static final int UPD_NONE = 0, UPD_OFFERED = 1, UPD_DOWNLOADING = 2, UPD_INSTALLING = 3, UPD_FAILED = 4;
     static final String VERSION = BuildConfig.VERSION_NAME;   // from CMakeLists.txt, via build.gradle
@@ -99,6 +105,9 @@ public final class WristService extends Service implements SensorEventListener {
     private Thread linkThread;
     private HandlerThread sensorThread;   // sensors and writes stay off the main thread
     private Handler sensorHandler;
+    private Sensor rv;
+    private int rateUs;                   // the sensor's current rate, 0 while off
+    private volatile boolean awake;       // the locks and the sensor, only while connected
     private long lastSent;
     private boolean wasLive;
     private float lastJobv = -1;
@@ -114,16 +123,16 @@ public final class WristService extends Service implements SensorEventListener {
         vibrator = getSystemService(Vibrator.class);
         PowerManager pm = getSystemService(PowerManager.class);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "keystone:wrist");
-        wake.acquire();
-        holdWifiAwake();
+        wake.setReferenceCounted(false);
+        makeWifiLocks();
+        STATE.asleep = false;
         sensors = getSystemService(SensorManager.class);
-        Sensor rv = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        rv = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
         if (rv == null) rv = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
         sensorThread = new HandlerThread("Keystone wrist");
         sensorThread.start();
         sensorHandler = new Handler(sensorThread.getLooper());
-        if (rv != null) sensors.registerListener(this, rv, 20000, sensorHandler);
-        else STATE.status = "This watch has no motion sensor";
+        if (rv == null) STATE.status = "This watch has no motion sensor";
         askForWifi();
         // just updated from Keystone: say so for a few seconds, with a double buzz
         String from = prefs().getString("updatingFrom", null);
@@ -140,6 +149,7 @@ public final class WristService extends Service implements SensorEventListener {
         alive = false;
         running = null;
         sensors.unregisterListener(this);
+        rateUs = 0;
         if (netCallback != null) try { cm.unregisterNetworkCallback(netCallback); } catch (Exception ignored) { }
         closeSocket();
         if (linkThread != null) linkThread.interrupt();
@@ -204,20 +214,48 @@ public final class WristService extends Service implements SensorEventListener {
     /**
      * Wear OS dozes the Wi-Fi radio between packets to save battery, so Keystone's meters
      * arrive in bursts and its send buffer backs up until it gives up on the watch. These
-     * locks keep the radio awake while the app runs: low latency while the screen is on,
-     * high performance (the older lock, still honoured by Wear OS) with it off.
+     * locks keep the radio awake while connected: low latency while the screen is on,
+     * high performance (the older lock, still honoured by Wear OS) with it off. Before
+     * 0.6.14 they were held the whole time the app ran, connected or not.
      */
     @SuppressWarnings("deprecation")
-    private void holdWifiAwake() {
+    private void makeWifiLocks() {
         try {
             WifiManager wm = getApplicationContext().getSystemService(WifiManager.class);
             wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "keystone:wifi");
             wifiLock.setReferenceCounted(false);
-            wifiLock.acquire();
             wifiLockLow = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "keystone:wifi-low");
             wifiLockLow.setReferenceCounted(false);
-            wifiLockLow.acquire();
         } catch (Exception e) { /* no lock: it still works, just with more drops */ }
+    }
+
+    /**
+     * Connected: keep the processor and the Wi-Fi awake, so the wrist works with the screen
+     * off, and read the arm. Not connected: let the watch sleep between tries.
+     */
+    private void setAwake(boolean on) {
+        if (awake == on) return;
+        awake = on;
+        try {
+            if (on) {
+                wake.acquire();
+                if (wifiLock != null) wifiLock.acquire();
+                if (wifiLockLow != null) wifiLockLow.acquire();
+            } else {
+                if (wake.isHeld()) wake.release();
+                if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+                if (wifiLockLow != null && wifiLockLow.isHeld()) wifiLockLow.release();
+            }
+        } catch (Exception ignored) { }
+        sensorHandler.post(() -> setRate(on ? (STATE.live ? 20000 : 100000) : 0));
+    }
+
+    /** The sensor's rate in microseconds, or 0 for off. On the sensor thread. */
+    private void setRate(int us) {
+        if (rv == null || us == rateUs || !alive) return;
+        if (rateUs != 0) sensors.unregisterListener(this);
+        rateUs = us;
+        if (us != 0) sensors.registerListener(this, rv, us, sensorHandler);
     }
 
     private volatile boolean pinned, unpinned;   // unpinned: this run only, it tries again next time
@@ -248,19 +286,39 @@ public final class WristService extends Service implements SensorEventListener {
     private SharedPreferences prefs() { return getSharedPreferences("link", Context.MODE_PRIVATE); }
 
     // ---------------------------------------------------------------- the link
+    /** Without Keystone the search slows down after a minute and stops after ten (0.6.14). */
+    private static final long SLOW_AFTER = 60_000, SLEEP_AFTER = 10 * 60_000;
+    private long lookingSince;
+
+    private boolean tooLong() {
+        long now = System.currentTimeMillis();
+        if (lookingSince == 0) lookingSince = now;
+        if (now - lookingSince < SLEEP_AFTER) return false;
+        STATE.asleep = true;
+        STATE.status = "Asleep to save the battery. Tap to look for Keystone again.";
+        alive = false;
+        stopSelf();
+        return true;
+    }
+
+    private long pause(long quick) {
+        return System.currentTimeMillis() - lookingSince > SLOW_AFTER ? 5000 : quick;
+    }
+
     private void linkLoop() {
         while (alive) {
+            if (tooLong()) return;
             Network net = wifi;
             if (net == null) {
                 STATE.connected = false;
                 STATE.status = "Waiting for Wi-Fi. Join the Keystone network in this watch's Wi-Fi settings.";
                 notFound();
-                sleep(1000);
+                sleep(pause(1000));
                 continue;
             }
             STATE.status = "Looking for Keystone";
             InetSocketAddress target = find(net);
-            if (target == null) { notFound(); sleep(800); continue; }
+            if (target == null) { notFound(); sleep(pause(800)); continue; }
             missingSince = 0;
             try {
                 Socket s = net.getSocketFactory().createSocket();
@@ -273,6 +331,8 @@ public final class WristService extends Service implements SensorEventListener {
                 host = target.getAddress().getHostAddress();
                 STATE.connected = true;
                 STATE.status = "Connected";
+                lookingSince = 0;
+                setAwake(true);
                 buzz(new long[] { 0, 30, 80, 30 });
                 STATE.net = (pinned && !unpinned ? "Keystone Wi-Fi by name" : "Wi-Fi") + ", " + target.getAddress().getHostAddress();
                 send("{\"t\":\"watchHello\",\"v\":\"" + VERSION + "\",\"net\":\"" + STATE.net + "\",\"drops\":" + STATE.drops + "}");
@@ -286,6 +346,8 @@ public final class WristService extends Service implements SensorEventListener {
             if (STATE.connected) { buzz(new long[] { 0, 200 }); STATE.drops++; }
             STATE.connected = false;
             STATE.live = false;
+            setAwake(false);
+            lookingSince = System.currentTimeMillis();
             sleep(500);
         }
     }
@@ -372,7 +434,12 @@ public final class WristService extends Service implements SensorEventListener {
                 STATE.cents = (float) t.optDouble("cents", 0);
             }
             // a buzz when the wrist takes over and when it lets go, a tick at heel and toe
-            if (live != wasLive) buzz(live ? new long[] { 0, 45 } : new long[] { 0, 20, 60, 20 });
+            if (live != wasLive) {
+                buzz(live ? new long[] { 0, 45 } : new long[] { 0, 20, 60, 20 });
+                // 50 readings a second while live, 10 the rest of the time (0.6.14)
+                final int us = live ? 20000 : 100000;
+                if (awake) sensorHandler.post(() -> setRate(us));
+            }
             if (live && lastJobv >= 0) {
                 boolean edge = (STATE.jobv >= 0.999f && lastJobv < 0.999f) || (STATE.jobv <= 0.001f && lastJobv > 0.001f);
                 if (edge) buzz(new long[] { 0, 15 });

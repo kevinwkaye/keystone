@@ -25,9 +25,39 @@ final class WatchView extends View {
     private final Typeface face, bold;
     private final RectF r = new RectF();
     private boolean ticking;
+    private long drawn = Long.MIN_VALUE;   // what the screen last showed, so it only redraws on a change
+    /**
+     * The screen redraws only when what it shows has changed (0.6.14): 30 times a second
+     * while live or on the tuner, where the needle and the arc move, and a few times a
+     * second otherwise. It stays on by itself only while live, on the tuner or updating.
+     */
     private final Runnable tick = new Runnable() {
-        @Override public void run() { invalidate(); if (ticking) postDelayed(this, 33); }
+        @Override public void run() {
+            if (!ticking) return;
+            WristService.State s = WristService.STATE;
+            long now = drawnNow(s);
+            if (now != drawn) { drawn = now; invalidate(); }
+            boolean busy = s.connected && (s.live || s.tunerOn);
+            boolean updating = s.updStage == WristService.UPD_DOWNLOADING || s.updStage == WristService.UPD_INSTALLING;
+            setKeepScreenOn(WristService.running != null && (busy || updating));
+            postDelayed(this, busy ? 33 : 250);
+        }
     };
+
+    /** A fingerprint of everything onDraw shows. */
+    private static long drawnNow(WristService.State s) {
+        long h = 17;
+        Object[] parts = {
+            s.connected, s.status, s.bank, s.jobName, Math.round(s.jobv * 100), s.jobOn, s.live,
+            s.tunerOn, s.tunerValid, s.note, Math.round(s.cents * 2), s.drops, s.net,
+            s.updV, s.updStage, s.updPct, s.updErr, s.updScreen, s.updLater, s.asleep,
+            WristService.running != null, System.currentTimeMillis() < s.updatedUntil,
+        };
+        for (Object o : parts) h = h * 31 + (o == null ? 0 : o.hashCode());
+        // the searching dots step every 400 ms
+        if (WristService.running != null && !s.connected) h = h * 31 + System.currentTimeMillis() / 400 % 3;
+        return h;
+    }
 
     WatchView(Context c) {
         super(c);
@@ -38,8 +68,8 @@ final class WatchView extends View {
         setClickable(true);
     }
 
-    void start() { ticking = true; removeCallbacks(tick); post(tick); }
-    void stop() { ticking = false; removeCallbacks(tick); }
+    void start() { ticking = true; drawn = Long.MIN_VALUE; removeCallbacks(tick); post(tick); }
+    void stop() { ticking = false; removeCallbacks(tick); setKeepScreenOn(false); }
 
     @Override
     protected void onDraw(Canvas c) {
@@ -197,7 +227,8 @@ final class WatchView extends View {
         text(c, "KEYSTONE", cx, cy - 26 * u, 7 * u, MUTED, false, 0.12f);
         p.setColor(BTN);
         c.drawCircle(cx, cy - 4 * u, 12 * u, p);
-        long t = System.currentTimeMillis() / 400 % 3;
+        // asleep (0.6.14): the dots stop, so the screen has nothing to redraw
+        long t = WristService.running == null ? -1 : System.currentTimeMillis() / 400 % 3;
         for (int i = 0; i < 3; i++) {
             p.setColor(i == t ? 0xFFF0997B : FLIP);
             c.drawCircle(cx + (i - 1) * 7 * u, cy - 4 * u, 2.2f * u, p);
