@@ -815,6 +815,8 @@ var KS = (function () {
       }
       // the service button on the back (0.6.2): not fitted yet is fine, a stuck one isn't
       if (h.svc) rows.push({ n: 'Service button', d: h.svc.text, ok: h.svc.ok || !h.svc.fitted, st: h.svc.ok ? 'OK' : h.svc.fitted ? 'CHECK' : 'NONE' });
+      // the watchdogs (0.6.15): systemd restarts a wedged Keystone, the Pi's chip reboots a locked Pi
+      if (h.wd) rows.push({ n: 'Watchdog', d: h.wd.text, ok: h.wd.ok, st: h.wd.ok ? 'OK' : h.wd.keystone ? 'PART' : 'OFF' });
       rows.push({ n: 'Phone link', d: (S.linkDetail || '') + (S.rtt != null ? ', ' + S.rtt + ' ms round trip' : ''), ok: true });
     }
     var inDb = h ? h['in'].db : null;

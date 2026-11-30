@@ -88,6 +88,8 @@ test -L "$MNT/etc/systemd/system/multi-user.target.wants/keystone.service"
 test -L "$MNT/etc/systemd/system/multi-user.target.wants/keystone-update.path"
 test -L "$MNT/etc/systemd/system/multi-user.target.wants/keystone-wifi.path"
 test -L "$MNT/etc/systemd/system/multi-user.target.wants/keystone-power.path"
+test -f "$MNT/etc/systemd/system.conf.d/keystone-watchdog.conf"
+test -f "$MNT/etc/sysctl.d/90-keystone.conf"
 echo "Keystone $(cat "$MNT/opt/keystone/a/VERSION") is in the image and starts at boot"
 
 echo "== Packing"

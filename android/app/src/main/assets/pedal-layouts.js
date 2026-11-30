@@ -17,7 +17,7 @@ window.KS_PEDAL_LAYOUTS = (function () {
   var EXP = ['Expression Target', 'Expression Min', 'Expression Max', 'Expression Smoothing'];
   var EXP2 = ['Expression target', 'Expression heel', 'Expression toe'];
   var SONG = { 'Sync to Ableton': 'Sync to song tempo', 'Sync to Host': 'Sync to song tempo', 'Use Host Tempo': 'Use song tempo', 'Tempo Sync': 'Sync to song tempo' };
-  return {
+  var L = {
     murmur: {
       top: ['Mode'],
       rows: [[
@@ -27,16 +27,16 @@ window.KS_PEDAL_LAYOUTS = (function () {
       ]],
       feet: [{ lit: 'Wet On' }, { lit: 'Loop On' }, {}, { text: 'Preset' }],
       sections: [
-        { name: 'Hidden options', sum: 'Width, Tone, Fade, Balance, Channel sync', params: ['Stereo Width', 'Tone', 'Fade', 'Direct Micro-Loop', 'Level Balance', 'Channel Sync', 'Half Loop Length', 'Spread Solo'] },
+        { name: 'Hidden options', sum: 'Loop length, Width, Tone, Fade, Balance, Channel sync', params: ['Max Buffer', 'Stereo Width', 'Tone', 'Fade', 'Direct Micro-Loop', 'Level Balance', 'Channel Sync', 'Half Loop Length', 'Spread Solo'] },
         { name: 'Switches', sum: 'Freeze, MISO, Spread, Dry Kill, Trails, Latch and more', params: ['Freeze', 'Loop Record', 'Overdub', 'MISO', 'Spread', 'Dry Kill', 'Trails', 'Latch', 'No Dub (Refresh)', 'Smooth Clock', 'Classic', 'Preset', 'Bypass'] },
         { name: 'Murk', sum: 'Soup, Relay or Flip, Glue, Cross and the EQ', params: ['Murk Wet Mode', 'Murk Loop Mode', 'Glue', 'Dry Glue', 'Cross', 'Cross From', 'EQ Tilt', 'EQ On'] },
         { name: 'Ramping and expression', sum: 'What the ramp moves, how fast and which shape', params: ['Ramp Time', 'Ramp Wet Modify', 'Ramp Clock', 'Ramp Loop Modify', 'Ramp Length', 'Bounce', 'Sweep', 'Ramp Speed', 'Ramp Waveform', 'Driven By', 'Expression Polarity', 'Expression Target'] },
         { name: 'Synth mode', sum: 'Drone, gate or envelope, and the ADSR', params: ['Synth Mode', 'Note Output', 'Attack', 'Decay', 'Sustain', 'Release', 'Glide', 'Original Pitch Note'] },
-        { name: 'Tempo and levels', sum: 'Follow the song tempo, input and output', params: ['Tempo Sync', 'Tap Tempo', 'Input Gain', 'Output Gain', 'Max Buffer', 'Clock Steps'] }
+        { name: 'Tempo and levels', sum: 'Follow the song tempo, input and output', params: ['Tempo Sync', 'Tap Tempo', 'Input Gain', 'Output Gain', 'Clock Steps'] }
       ],
       hide: ['Keeper', 'Expression'],
       choices: { 'Tempo Sync': { 'Ableton': 'Song' } },
-      rename: { 'Tempo Sync': 'Tempo' }
+      rename: { 'Tempo Sync': 'Tempo', 'Max Buffer': 'Loop length at 64 kHz', 'Tap Tempo': 'Tapped tempo' }
     },
     afterglow: {
       top: ['Catch', 'Hold'],
@@ -266,4 +266,10 @@ window.KS_PEDAL_LAYOUTS = (function () {
       rename: { 'Trill sync': 'Trill follows the song tempo' }
     }
   };
+  // Kaleidoscope's own two (0.6.15), first on every pedal: below the crossover you hear the
+  // clean bass, above it the pedal
+  Object.keys(L).forEach(function (id) {
+    L[id].sections = [{ name: 'Low end', sum: 'Keep the bass clean under the pedal', params: ['Keep lows clean', 'Clean below'] }].concat(L[id].sections || []);
+  });
+  return L;
 })();

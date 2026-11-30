@@ -40,6 +40,8 @@ struct Health
     juce::String projJson;       // the projector (0.6.0)
     bool svcOn = false, svcOk = false, svcFitted = false;   // the service button on the back (0.6.2), the Pi only
     juce::String svcText;
+    bool wdOn = false, wdKeystone = false;   // the watchdogs (0.6.15), the Pi only
+    juce::String wdHardware;                 // "on (14 s)", "off", "none"
 
     int phones = 0;
     juce::String phoneAddresses, laptopAddresses;
@@ -78,6 +80,14 @@ struct Health
                                       { "reconnects", reconnects } }));
         if (projJson.isNotEmpty()) o->setProperty ("proj", juce::JSON::parse (projJson));
         if (svcOn) o->setProperty ("svc", obj ({ { "ok", svcOk }, { "fitted", svcFitted }, { "text", svcText } }));
+        if (wdOn)
+        {
+            const bool hw = wdHardware.startsWith ("on");
+            const juce::String text = wdKeystone && hw ? "Keystone and the Pi watched"
+                                    : wdKeystone ? "Keystone watched, the Pi's own watchdog " + wdHardware
+                                    : "Not run by systemd: no outer watchdog";
+            o->setProperty ("wd", obj ({ { "ok", wdKeystone && hw }, { "keystone", wdKeystone }, { "hw", wdHardware }, { "text", text } }));
+        }
         o->setProperty ("link", obj ({ { "phones", phones }, { "laptop", laptopAddresses } }));
         o->setProperty ("watch", obj ({ { "on", watchVersion.isNotEmpty() }, { "v", watchVersion }, { "ip", watchAddress }, { "upd", watchUpdate } }));
         return juce::JSON::toString (juce::var (o), true);

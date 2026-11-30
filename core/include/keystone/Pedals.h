@@ -35,7 +35,7 @@ inline const std::array<PedalInfo, 14>& pedalTable()
     static const std::array<PedalInfo, 14> t { {
         { "murmur", "Murmur", "Chase Bliss MOOD", "#9B8CFF",
           { { { "WET", "Wet channel on or off", "Freeze" }, { "LOOP", "Loop: record, play, stop", "Overdub" },
-              { "TAP", "Tap tempo", "Save to the slot" }, { "SLOT", "Next preset slot", "Previous slot" } } },
+              { "TAP", "Tap the delay time", "Save to the slot" }, { "SLOT", "Next preset slot", "Previous slot" } } },
           "A and B together switch both channels. Hold B and C for Murk." },
         { "afterglow", "Afterglow", "Gamechanger Audio PLUS", "#F2C14E",
           { { { "CATCH", "Brass pedal: catch a layer", "" }, { "ON", "Footswitch on or off", "Wet, Latch or Hide" },

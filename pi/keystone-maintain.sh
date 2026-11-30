@@ -36,6 +36,17 @@ if [ -f "$CUR/pi/keystone-power.sh" ]; then
             && systemctl restart --no-block keystone
     fi
 fi
+# the watchdogs (0.6.15): the Pi's hardware watchdog, kept going by systemd, reboots the Pi
+# if it locks up; a kernel panic reboots after 5 s. Both take effect straight away.
+if [ -f "$CUR/pi/keystone-watchdog.conf" ] && ! cmp -s "$CUR/pi/keystone-watchdog.conf" /etc/systemd/system.conf.d/keystone-watchdog.conf; then
+    install -d /etc/systemd/system.conf.d
+    install -m 644 "$CUR/pi/keystone-watchdog.conf" /etc/systemd/system.conf.d/keystone-watchdog.conf \
+        && systemctl daemon-reexec && log "Switched on the Pi's hardware watchdog"
+fi
+if [ -f "$CUR/pi/keystone-sysctl.conf" ] && ! cmp -s "$CUR/pi/keystone-sysctl.conf" /etc/sysctl.d/90-keystone.conf; then
+    install -m 644 "$CUR/pi/keystone-sysctl.conf" /etc/sysctl.d/90-keystone.conf \
+        && sysctl -q -p /etc/sysctl.d/90-keystone.conf && log "A kernel panic now reboots the Pi"
+fi
 # Send report: the systemd-journal group lets Keystone put the system journal and the kernel
 # log in a report. No restart for this one: it applies from the next time Keystone starts.
 if getent group systemd-journal >/dev/null && ! id -nG keystone 2>/dev/null | grep -qw systemd-journal; then

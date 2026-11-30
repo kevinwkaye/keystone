@@ -40,6 +40,12 @@ install -m 755 "$PKG/pi/keystone-power.sh" "$ROOT/keystone-power.sh"
 install -m 644 "$PKG/pi/keystone-power.path" /etc/systemd/system/keystone-power.path
 install -m 644 "$PKG/pi/keystone-power.service" /etc/systemd/system/keystone-power.service
 
+# the watchdogs (0.6.15): the Pi's hardware watchdog reboots a locked-up Pi, a kernel panic
+# reboots after 5 s (Keystone watches itself through systemd, set up in keystone.service)
+install -d /etc/systemd/system.conf.d
+install -m 644 "$PKG/pi/keystone-watchdog.conf" /etc/systemd/system.conf.d/keystone-watchdog.conf
+install -m 644 "$PKG/pi/keystone-sysctl.conf" /etc/sysctl.d/90-keystone.conf
+
 # real-time audio, the processor at full speed, Wi-Fi at full power
 cat > /etc/security/limits.d/keystone.conf <<'EOF'
 @audio - rtprio 95

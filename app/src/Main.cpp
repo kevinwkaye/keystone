@@ -25,6 +25,7 @@
 #include "SystemHealth.h"
 #include "Projector.h"
 #include "ServicePin.h"
+#include "SystemdWatchdog.h"
 #include "Report.h"
 #include "keystone/ServiceButton.h"
 #include <cstdlib>
@@ -108,16 +109,24 @@ static void crashHandler (void*)
 
 // Notices if the main thread stops answering, so a freeze shows in the log. After 20 s it
 // starts Keystone again: the phone, footswitches and pedal all go through that thread.
+// On the Pi it also tells systemd Keystone is alive while the main thread answers, and systemd
+// starts Keystone again if that stops for 30 s (the whole program wedged, this thread too).
 class Watchdog : public Thread
 {
 public:
     Watchdog() : Thread ("Keystone watchdog") {}
     std::atomic<int64_t> lastBeat { Time::currentTimeMillis() };
+    SystemdWatchdog systemd;
     void run() override
     {
         bool reported = false;
+        if (systemd.begin()) Logger::writeToLog ("Watchdog: systemd starts Keystone again if it stops answering for "
+                                                 + String (SystemdWatchdog::timeoutSec) + " s. Pi hardware watchdog: "
+                                                 + SystemdWatchdog::hardwareState());
         while (! threadShouldExit())
         {
+            const auto stalledBefore = Time::currentTimeMillis() - lastBeat.load();
+            if (stalledBefore < 20000) systemd.alive();
             wait (1000);
             const auto stalled = Time::currentTimeMillis() - lastBeat.load();
             if (stalled > 5000 && ! reported) { Logger::writeToLog ("WARNING: the main thread hasn't answered for " + String (stalled / 1000) + " s"); reported = true; }
@@ -359,6 +368,7 @@ public:
 
     void shutdown() override
     {
+        watchdog.systemd.stopping();
         stopTimer();
         reports.stop();   // a report half made is thrown away
         stopWifi();
@@ -723,7 +733,7 @@ public:
         h.dropoutsRecent = dropHistory.empty() ? 0 : h.dropouts - dropHistory.front().second;
         h.light = m.light;
         // the machine itself, read every 5 s (vcgencmd is a separate program on the Pi)
-        if (now - sysReadAt >= 5.0 || sysReadAt < 0) { sys = SystemHealth::read (home); sysReadAt = now; }
+        if (now - sysReadAt >= 5.0 || sysReadAt < 0) { sys = SystemHealth::read (home); hardwareWatchdog = SystemdWatchdog::hardwareState(); sysReadAt = now; }
         h.tempC = sys.tempC; h.fanRpm = sys.fanRpm;
         h.hasPower = sys.hasPower; h.underVoltNow = sys.underVoltNow; h.underVoltEver = sys.underVoltEver;
         h.throttledNow = sys.throttledNow; h.throttledEver = sys.throttledEver;
@@ -737,6 +747,11 @@ public:
             h.svcFitted = servicePin.available() && serviceButton.fitted() == ks::ServiceButton::Fitted::Fitted;
             h.svcText = servicePin.available() ? String (serviceButton.healthText (now)) : servicePin.problem;
         }
+       #if JUCE_LINUX
+        h.wdOn = true;
+        h.wdKeystone = watchdog.systemd.on();
+        h.wdHardware = hardwareWatchdog;
+       #endif
         h.phones = link.clientCount();
         h.phoneAddresses = link.clientAddresses().joinIntoString (", ");
         h.laptopAddresses = link.addresses();
@@ -908,6 +923,7 @@ private:
     SystemHealth sys;
     std::unique_ptr<Projector> projector;
     double sysReadAt = -1;
+    String hardwareWatchdog;
     String lastFsName;
     std::atomic<double> lastExpTime { -1.0 };
     std::deque<std::pair<double, int>> dropHistory;

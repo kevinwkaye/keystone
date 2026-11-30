@@ -8,6 +8,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -49,9 +50,37 @@ public:
     bool running() const { return hasPedal.load(); }
 
 private:
+    // Keep lows clean (0.6.15): below the crossover you hear the clean bass, above it the
+    // pedal, like Keystone's own split. Linkwitz-Riley, so the two halves add back flat.
+    struct Biquad
+    {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        void set (bool high, double hz, double sr)
+        {
+            const double w = 2.0 * 3.14159265358979 * hz / sr, c = std::cos (w), al = std::sin (w) / (2.0 * 0.70710678);
+            const double a0 = 1.0 + al;
+            b0 = (float) ((high ? (1.0 + c) : (1.0 - c)) * 0.5 / a0);
+            b1 = (float) ((high ? -(1.0 + c) : (1.0 - c)) / a0);
+            b2 = b0;
+            a1 = (float) (-2.0 * c / a0);
+            a2 = (float) ((1.0 - al) / a0);
+        }
+        float process (float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
+    };
+    struct CleanLows
+    {
+        std::atomic<bool> on { false };
+        std::atomic<float> hz { 100.0f };
+        float setHz = -1.0f, mix = 0.0f;
+        Biquad lp[2], hp[2];
+        std::vector<float> delay;   // the clean bass, delayed by what the pedal reports as its latency
+        int pos = 0, latency = 0;
+    };
+
     struct Slot
     {
         std::string id;
+        CleanLows lows;
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         juce::AudioBuffer<float> buf;
         juce::MidiBuffer midi;
@@ -88,6 +117,13 @@ private:
     Slot* latest() { return pending ? pending.get() : active.get(); }
     juce::File stateFile (const std::string& id) const;
     static bool isShown (juce::AudioProcessorParameter* p, juce::AudioPluginInstance& plugin);
+    static const std::vector<std::pair<const char*, const char*>>& bassStart (const std::string& id);
+    static float cleanLowsDefault (const std::string& id);   // the crossover in Hz, 0 for off
+    void loadCleanLows (Slot& s);
+    void saveCleanLows (const Slot& s);
+    static float hzToValue (float hz) { return std::log (hz / 60.0f) / std::log (200.0f / 60.0f); }
+    static float valueToHz (float v) { return 60.0f * std::pow (200.0f / 60.0f, juce::jlimit (0.0f, 1.0f, v)); }
+    void applyBassStart (Slot& s);   // the bass settings, the first time a pedal loads here
 
     juce::AudioPluginFormatManager formats;
     std::map<std::string, juce::File> found;   // id -> .vst3

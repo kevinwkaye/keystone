@@ -13,6 +13,10 @@ Environment=HOME=/home/keystone
 ExecStart=/opt/keystone/current/keystone --background
 Restart=always
 RestartSec=2
+# the watchdog (0.6.15): Keystone switches it on itself and says it's alive once a second;
+# 30 s without that and systemd ends it (the log gets where it was stuck) and starts it again
+NotifyAccess=main
+TimeoutAbortSec=5s
 # audio first: real-time priority for its threads, memory locked so nothing pages out
 LimitRTPRIO=95
 LimitMEMLOCK=infinity
