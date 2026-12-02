@@ -37,6 +37,7 @@ public:
     // phone's Update watch
     juce::String watchVersion() const, watchAddress() const;
     int clientCount() const;
+    int phoneCount() const;   // clients that aren't watches (the pedal's Phone light)
     juce::String addresses() const;
     juce::StringArray clientAddresses() const;
 
