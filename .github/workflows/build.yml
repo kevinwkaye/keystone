@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  VERSION: "0.6.15"
+  VERSION: "0.6.16"
 
 jobs:
   # Make sure the release exists so every job can add its files to it.
@@ -238,7 +238,7 @@ jobs:
           cp -r build/app/Keystone_artefacts/Release/Pedals dist/keystone/Pedals
           cp installer/README.txt dist/keystone/
           echo "$VERSION" > dist/keystone/VERSION
-          mkdir -p dist/keystone/pi && cp pi/* dist/keystone/pi/
+          mkdir -p dist/keystone/pi && cp -r pi/* dist/keystone/pi/
           mkdir -p dist/keystone/Visuals && cp app/visuals/*.png app/visuals/*.glsl dist/keystone/Visuals/
           tar -C dist -czf "Keystone-$VERSION-linux-arm64.tar.gz" keystone
 

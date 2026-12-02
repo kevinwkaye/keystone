@@ -19,7 +19,7 @@ if [ -f "$CUR/pi/keystone.service" ] && ! cmp -s "$CUR/pi/keystone.service" /etc
     install -m 644 "$CUR/pi/keystone.service" /etc/systemd/system/keystone.service && systemctl daemon-reload && log "Updated Keystone's service settings"
 fi
 # the service button on the back (0.6.2): its shut down helper, and the gpio group so Keystone
-# can read pin 37. Keystone only picks up a new group when it starts, so it's restarted once
+# can read the service button. Keystone only picks up a new group when it starts, so it's restarted once
 # here, a moment after it started anyway (this runs each time Keystone starts)
 if [ -f "$CUR/pi/keystone-power.sh" ]; then
     if ! cmp -s "$CUR/pi/keystone-power.sh" "$ROOT/keystone-power.sh" \
@@ -35,6 +35,32 @@ if [ -f "$CUR/pi/keystone-power.sh" ]; then
         usermod -aG gpio keystone && log "Keystone can read the service button now (gpio group), restarting it once" \
             && systemctl restart --no-block keystone
     fi
+fi
+# the floor screen and the pedal's lights (0.6.16): the screen is on SPI0 through the EYESPI
+# Beret (spi group for /dev/spidev0.0, gpio for its DC, reset and backlight lines), the lights
+# are a Pixel Trinkey on USB serial (dialout). SPI goes on now with dtparam, and in config.txt
+# for every boot after. Keystone only looks for the screen when it starts, and only picks up
+# new groups when it starts, so it's restarted once if anything changed.
+FLOOR_CHANGED=0
+for g in spi gpio dialout; do
+    if getent group "$g" >/dev/null && ! id -nG keystone 2>/dev/null | grep -qw "$g"; then
+        usermod -aG "$g" keystone && log "Keystone joined the $g group for the floor screen and lights" && FLOOR_CHANGED=1
+    fi
+done
+CFG=/boot/firmware/config.txt
+[ -f "$CFG" ] || CFG=/boot/config.txt
+if [ -f "$CFG" ] && ! grep -q '^dtparam=spi=on' "$CFG"; then
+    printf '\n# Keystone: the floor screen\ndtparam=spi=on\n' >> "$CFG" && log "Switched SPI on in config.txt for the floor screen"
+fi
+if ! [ -e /dev/spidev0.0 ] && command -v dtparam >/dev/null; then
+    dtparam spi=on >/dev/null 2>&1
+    sleep 1
+    if [ -e /dev/spidev0.0 ]; then log "Switched SPI on for the floor screen"; FLOOR_CHANGED=1
+    else log "SPI comes on at the next restart of the Pi"; fi
+fi
+if [ "$FLOOR_CHANGED" = 1 ]; then
+    log "Restarting Keystone once so it finds the floor screen and lights"
+    systemctl restart --no-block keystone
 fi
 # the watchdogs (0.6.15): the Pi's hardware watchdog, kept going by systemd, reboots the Pi
 # if it locks up; a kernel panic reboots after 5 s. Both take effect straight away.

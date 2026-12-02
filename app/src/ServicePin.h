@@ -1,6 +1,7 @@
 #pragma once
-// Reads the service button's pin on the Pi (0.6.2): GPIO 26, physical pin 37, with the pull-up
-// on, through the kernel's GPIO character device (no extra libraries). The Pi 5's header is the
+// Reads the service button's pin on the Pi: GPIO 3 (0.6.16; GPIO 26 before). The EYESPI Beret
+// covers the header, so the switch plugs into the Beret's STEMMA QT socket: SCL (yellow, GPIO 3)
+// and ground (black). GPIO 3 has its own pull-up on the Pi and I2C stays off. Pull-up bias on too, through the kernel's GPIO character device (no extra libraries). The Pi 5's header is the
 // RP1 chip, labelled pinctrl-rp1 (gpiochip0 on newer kernels, gpiochip4 on older ones), so it's
 // found by label. Keystone needs to be in the gpio group, which keystone-maintain.sh sees to.
 // Anywhere else (the laptop) there's no pin and read() says so.
@@ -19,7 +20,7 @@
 class ServicePin
 {
 public:
-    static constexpr unsigned kLine = 26;
+    static constexpr unsigned kLine = 3;
 
     ~ServicePin() { close(); }
 
@@ -91,7 +92,7 @@ private:
             req.config.flags = GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_BIAS_PULL_UP;
             std::strncpy (req.consumer, "keystone-service", sizeof (req.consumer) - 1);
             if (ioctl (chip, GPIO_V2_GET_LINE_IOCTL, &req) < 0)
-                problem = errno == EBUSY ? "Pin 37 is in use by something else" : "Couldn't claim pin 37";
+                problem = errno == EBUSY ? "GPIO 3 is in use (is I2C switched on?)" : "Couldn't claim GPIO 3";
             else { lineFd = req.fd; problem = {}; }
             ::close (chip);
             return;

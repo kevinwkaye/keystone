@@ -14,7 +14,7 @@ USER_NAME=keystone
 
 # the user Keystone runs as (separate from whoever you sign in as)
 id "$USER_NAME" >/dev/null 2>&1 || useradd -m -s /bin/bash "$USER_NAME"
-for g in audio plugdev gpio systemd-journal; do getent group "$g" >/dev/null && usermod -aG "$g" "$USER_NAME"; done
+for g in audio plugdev gpio spi dialout systemd-journal; do getent group "$g" >/dev/null && usermod -aG "$g" "$USER_NAME"; done
 install -d -o "$USER_NAME" -g "$USER_NAME" "/home/$USER_NAME/Documents" "/home/$USER_NAME/Documents/Keystone" "/home/$USER_NAME/Documents/Keystone/Updates"
 
 # Keystone in slot a, current pointing at it
@@ -45,6 +45,13 @@ install -m 644 "$PKG/pi/keystone-power.service" /etc/systemd/system/keystone-pow
 install -d /etc/systemd/system.conf.d
 install -m 644 "$PKG/pi/keystone-watchdog.conf" /etc/systemd/system.conf.d/keystone-watchdog.conf
 install -m 644 "$PKG/pi/keystone-sysctl.conf" /etc/sysctl.d/90-keystone.conf
+
+# the floor screen on SPI0 through the EYESPI Beret (0.6.16). The lights are a Pixel Trinkey
+# on USB (dialout), so they need nothing here.
+CFG=/boot/firmware/config.txt
+if [ -f "$CFG" ] && ! grep -q '^dtparam=spi=on' "$CFG"; then
+    printf '\n# Keystone: the floor screen\ndtparam=spi=on\n' >> "$CFG"
+fi
 
 # real-time audio, the processor at full speed, Wi-Fi at full power
 cat > /etc/security/limits.d/keystone.conf <<'EOF'
