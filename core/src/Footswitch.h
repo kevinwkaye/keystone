@@ -4,6 +4,7 @@
 // and two-switch combos, so any momentary footswitch works. No JUCE: it lives in the
 // portable core so the Pi build shares it.
 
+#include <algorithm>
 #include <array>
 #include <functional>
 
@@ -121,6 +122,14 @@ public:
 
     void reset() { down = {}; held = {}; combo = {}; comboHeld = {}; ext = {}; }
     bool isDown (int sw) const { return down[(size_t) sw]; }
+    // a two-switch press still on its way to its hold job: how long it's been down, else -1
+    // (0.6.19, for the floor's progress bar)
+    double comboHeldFor (int pair, double now) const
+    {
+        const int a = pair * 2, b = a + 1;
+        if (pair < 0 || pair > 1 || ! (down[(size_t) a] && down[(size_t) b] && combo[(size_t) a] && combo[(size_t) b]) || comboHeld[(size_t) pair]) return -1;
+        return std::max (0.0, now - comboAt[(size_t) pair]);
+    }
 
 private:
     void clearPair (int pair)

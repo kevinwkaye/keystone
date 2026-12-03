@@ -10,6 +10,8 @@
 //                until a note is heard. The tuner wins over every mode.
 //   Kuddle       a warm amber, like its phone screens
 //   Kaleidoscope the loaded pedal's colour, soft white while you pick one
+//   Holding a job (0.6.19): the brake fades them down as the record slows, the runaway
+//                makes them flare, Kuddle's squeeze narrows them. Back on letting go.
 //
 // Pure logic, no hardware: the host reads the controller and meters, asks for the colours
 // and hands them to whatever drives the LEDs (EyeLights on the Pi).
@@ -56,7 +58,11 @@ struct Input
     float bpm = 120;          // the song's tempo, for Song mode's swap
     double now = 0;           // seconds, any steady clock
     float brightness = 0.4f;  // 0..1 over everything; pixels are fierce on a dark stage
+    int held = 0;             // a hold job running: 1 brake, 2 runaway, 5 squeeze (as Controller::Held)
+    double heldSince = 0;     // when it started, on the same clock as now
 };
+
+constexpr int kHeldBrake = 1, kHeldRunaway = 2, kHeldSpeckle = 3, kHeldWatch = 4, kHeldSqueeze = 5;
 
 inline Rgb scale (Rgb c, float k)
 {
@@ -70,6 +76,13 @@ inline Rgb mix (Rgb a, Rgb b, float t)
     t = std::clamp (t, 0.0f, 1.0f);
     auto ch = [t] (uint8_t x, uint8_t y) { return (uint8_t) std::lround (x + (y - x) * t); };
     return { ch (a.r, b.r), ch (a.g, b.g), ch (a.b, b.b) };
+}
+
+// brighter than the overall brightness allows, for the runaway's flare
+inline Rgb boost (Rgb c, float k)
+{
+    auto ch = [k] (uint8_t v) { return (uint8_t) std::clamp ((int) std::lround (v * k), 0, 255); };
+    return { ch (c.r), ch (c.g), ch (c.b) };
 }
 
 inline Pair colours (const Input& in)
@@ -106,6 +119,16 @@ inline Pair colours (const Input& in)
         p[0] = p[1] = in.bank == 1 ? kGroove : in.bank == 2 ? kGlow : kGrit;
 
     for (auto& c : p) c = scale (c, in.brightness);
+    if (! in.tuner)
+    {
+        const float t = (float) std::max (0.0, in.now - in.heldSince);
+        if (in.held == kHeldBrake)
+            for (auto& c : p) c = scale (c, std::max (0.12f, 1.0f - 0.88f * std::min (1.0f, t / 1.5f)));
+        else if (in.held == kHeldRunaway)
+            for (auto& c : p) c = boost (c, 1.6f + 0.4f * (float) std::sin (in.now * 2.0 * 3.14159265 * 1.1));
+        else if (in.held == kHeldSqueeze)
+            for (auto& c : p) c = scale (c, 1.0f - 0.65f * std::min (1.0f, t / 0.3f));
+    }
     return p;
 }
 } // namespace ks::eyes

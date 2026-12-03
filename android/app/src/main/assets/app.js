@@ -1283,10 +1283,12 @@ var KS = (function () {
     if (id === 'gloss.clean') return 'How much of your clean bass stays under Gloss, lows included.';
     if (id === 'bitrot.subInt') return 'The sub plays the note divided by this: 2 is an octave down, 3 an octave and a fifth, 4 two octaves.';
     if (id === 'bitrot.oscInt') return 'The oscillator locks onto this harmonic of the note: x2 an octave up, x3 an octave and a fifth, x4 two octaves.';
-    if (id === 'bitrot.floor') return 'Lifts any sub that falls below the floor by octaves, so low notes stay felt rather than flapping.';
+    if (id === 'bitrot.floor') return 'Lifts any sub that falls below the floor by octaves, so low notes stay felt rather than flapping. At 40 Hz the sub keeps out from under the kick drum.';
     if (id === 'bitrot.corrupt') return 'Low keeps the loop tight on the note. High lets it hunt, dive and glitch between notes.';
     if (id === 'bitrot.gate') return 'How quiet a note can be and still play the synth. It follows how hard you play, so hiss never plays it.';
     if (id === 'bitrot.clean') return 'How much of your clean bass stays under the synth, lows included.';
+    if (id === 'bitrot.dyn') return 'How far the synth follows how hard you play. Down at 0 every note comes out at the same level, like the Data Corrupter. Up, soft notes stay soft.';
+    if (id === 'bitrot.vol') return 'At 40% switching Bitrot on keeps your level. Higher steps it up.';
     if (id === 'grains.pitch') return 'Off plays Speckle on your full sound. The others pitch it up first, always in key, to sit above the band.';
     if (id === 'grains.subdiv') return 'Steps of the song\'s tempo, so tap tempo sets Speckle too.';
     if (id === 'grains.filter') return 'Fully up is open. Down darkens the effect, and right down mutes it.';

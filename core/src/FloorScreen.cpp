@@ -26,6 +26,7 @@ const Col kBank[3] = { hex (0xEF9F27), hex (0xAFA9EC), hex (0x85B7EB) };
 const char* const kBankName[3] = { "GRIT", "GROOVE", "GLOW" };
 const Col kSongGreen = hex (0x97C459), kSongGreenText = hex (0x173404), kNextPurple = hex (0xAFA9EC);
 const Col kTeal = hex (0x5DCAA5), kAmber = hex (0xEF9F27);
+const Col kTealDim = hex (0x2E6553), kStripOff = hex (0x151515), kEdge = hex (0xF6CC8E);
 const Col kProblem = hex (0xA32D2D), kWarning = hex (0x854F0B);
 const Col kHev = hex (0x4B57FF), kHevShade = hex (0x2329A8), kPupil = hex (0x0B0B12);
 
@@ -256,12 +257,14 @@ struct Renderer::Impl
     }
 
     // the mode tag top left: a coloured pill with dark text
-    void tag (const std::string& text, Col bg, Col fg)
+    // returns where it ends, in design units
+    float tag (const std::string& text, Col bg, Col fg)
     {
         const float size = 22, spacing = 0.12f;
         const float tw = measure (decode (text, true), 0, size, spacing) / S;
         roundRect (24, 23, tw + 24, 34, bg, 6);
         textAt (text, 36, 40, size, fg, spacing);
+        return 24 + tw + 24;
     }
     void headRight (const std::string& text)
     {
@@ -292,8 +295,15 @@ struct Renderer::Impl
 
     void song (const View& v)
     {
-        tag (v.songCount > 0 ? "SONG " + std::to_string (v.songNumber) + " / " + std::to_string (v.songCount) : std::string ("SONG"), kSongGreen, kSongGreenText);
-        if (v.bpm > 0) headRight (std::to_string ((int) std::lround (v.bpm)) + " BPM");
+        const float tagEnd = tag (v.songCount > 0 ? "SONG " + std::to_string (v.songNumber) + " / " + std::to_string (v.songCount) : std::string ("SONG"), kSongGreen, kSongGreenText);
+        float right = 616;
+        if (v.bpm > 0)
+        {
+            const std::string t = std::to_string ((int) std::lround (v.bpm)) + " BPM";
+            headRight (t);
+            right -= measure (decode (t, true), 0, 26, 0.06f) / S + 16;
+        }
+        chips (v, tagEnd, right);
         // the song above, the part big; a song without parts: just its name, big
         const bool hasPart = ! v.part.empty();
         if (hasPart)
@@ -317,6 +327,35 @@ struct Renderer::Impl
         textCentred (letter, x, y, w, h, size, lit ? kDark : kOffText);
     }
 
+    // a block in the bank you're on: its letter, a word under it (EDGE, DRIVE, CUT) and a
+    // strip along the bottom naming its hold job (0.6.19)
+    enum class Strip { Off, On, Flash };
+    void bigBlock (float x, float y, float w, float h, const char* letter, bool lit, Col on, const std::string& word,
+                   const std::string& strip, Strip state, bool blink)
+    {
+        roundRect (x, y, w, h, lit ? on : kOff, 8);
+        textCentred (letter, x, y + 8, w, 64, 44, lit ? kDark : kOffText);
+        if (! word.empty()) textCentred (word, x - 8, y + 72, w + 16, 28, 17, lit ? kDark : kOffText, 0.06f, 11);
+        if (strip.empty()) return;
+        const bool teal = state == Strip::On || (state == Strip::Flash && blink);
+        const Col bg = state == Strip::Off ? kStripOff : teal ? kTeal : kTealDim;
+        roundRect (x, y + h - 38, w, 38, bg, 0, 0, 8, 8);
+        textCentred (strip, x - 8, y + h - 38, w + 16, 38, 15, state == Strip::Off ? kOffText : kDark, 0.06f, 10);
+    }
+
+    static const char* heldWord (Held h)
+    {
+        switch (h)
+        {
+            case Held::Brake: return "BRAKE";
+            case Held::Runaway: return "RUNAWAY";
+            case Held::SpeckleHold: return "SPECKLE HOLD";
+            case Held::WatchLive: return "WATCH LIVE";
+            case Held::Squeeze: return "SQUEEZE";
+            default: return "";
+        }
+    }
+
     void stomp (const View& v)
     {
         const int b = std::clamp (v.bank, 0, 2);
@@ -324,20 +363,48 @@ struct Renderer::Impl
         // the bank you're on: a card with a strip of its colour along the top
         roundRect (24, 22, 384, 436, c, 10);
         roundRect (24, 32, 384, 426, kCard, 0, 0, 10, 10);
-        const std::string name = kBankName[b];
-        const float nameSize = name.size() > 4 ? 76.0f : 112.0f;
-        textAt (name, 42, 48 + nameSize * 0.5f, nameSize, kCream, 0.03f, false, 0, 348, 50);
+        if (v.held != Held::None && v.held != Held::Squeeze)
+        {
+            // a job that runs only while held takes over the bank name
+            roundRect (42, 48, 348, 112, v.blink ? kTeal : kTealDim, 8);
+            textCentred (heldWord (v.held), 42, 48, 348, 112, 58, kDark, 0.02f, 26);
+        }
+        else
+        {
+            const std::string name = kBankName[b];
+            const float nameSize = name.size() > 4 ? 76.0f : 112.0f;
+            textAt (name, 42, 48 + nameSize * 0.5f, nameSize, kCream, 0.03f, false, 0, 348, 50);
+        }
         const float dw = textAt ("DRIVE", 42, 178, 20, kMute, 0.06f);
         if (! v.capture.empty())
             textAt (v.capture, 42 + dw + 10, 178, 22, kCream, 0.04f, false, 0, 348 - dw - 10, 17);
         const char* letters[4] = { "A", "B", "C", "D" };
         const float bw = (348 - 24) / 4.0f;
+        // what each switch's hold does in this bank, and whether it's on
+        std::string strips[4] = { "", "", "", "SLAP" };
+        Strip states[4] = { Strip::Off, Strip::Off, Strip::Off, v.slap ? Strip::On : Strip::Off };
+        if (b == 0)
+        {
+            strips[1] = "GLOSS"; states[1] = v.gloss ? Strip::On : Strip::Off;
+            strips[2] = v.watchReady ? "WATCH" : "TUNER"; states[2] = v.held == Held::WatchLive ? Strip::Flash : Strip::Off;
+        }
+        else if (b == 1)
+        {
+            strips[2] = "BRAKE"; states[2] = v.held == Held::Brake ? Strip::Flash : Strip::Off;
+        }
+        else
+        {
+            strips[1] = "HOLD"; states[1] = v.held == Held::SpeckleHold ? Strip::Flash : Strip::Off;
+            strips[2] = "RUNAWAY"; states[2] = v.held == Held::Runaway ? Strip::Flash : Strip::Off;
+        }
         for (int i = 0; i < 4; ++i)
         {
             const bool lit = i < 3 ? v.fx[b][i] : v.drone;
-            block (42 + i * (bw + 8), 270, bw, 170, letters[i], lit, i < 3 ? c : kCream, 44, 8);
-            if (b == 2 && i == 0 && v.speckleHold)   // Speckle frozen on Hold
-                textCentred ("HOLD", 42, 270 + 118, bw, 40, 18, lit ? kDark : kOffText, 0.06f, 12);
+            Col on = i < 3 ? c : kCream;
+            std::string word;
+            if (b == 0 && i == 0 && lit) { word = v.driveVoice == 0 ? "EDGE" : "DRIVE"; if (v.driveVoice == 0) on = kEdge; }
+            if (b == 0 && i == 2 && lit) word = v.flipWord;
+            bigBlock (42 + i * (bw + 8), 270, bw, 170, letters[i], lit, on, word, strips[i], states[i], v.blink);
         }
         // the other two banks, stacked on the right
         int row = 0;
@@ -352,8 +419,65 @@ struct Renderer::Impl
             {
                 const float x = 434 + (i % 2) * (cw + 8), yy = y + 14 + 30 + 10 + (i / 2) * (ch + 8);
                 block (x, yy, cw, ch, letters[i], i < 3 && v.fx[o][i], kBank[o], 22, 8);
+                // a hold job still on over there: a teal corner
+                if ((o == 0 && i == 1 && v.gloss) || (i == 3 && v.slap)) ellipse (x + cw - 13, yy + 13, 7, 7, kTeal);
             }
         }
+    }
+
+    // Song mode's chips: what's still on that carries across modes
+    void chips (const View& v, float leftEdge, float rightEdge)
+    {
+        std::vector<std::string> on;
+        if (v.drone) on.push_back ("DRONE");
+        if (v.slap) on.push_back ("SLAP");
+        if (v.gloss) on.push_back ("GLOSS");
+        if (on.empty()) return;
+        const float gap = 6, n = (float) on.size();
+        const float w = std::min (84.0f, (rightEdge - leftEdge - 12 - gap * (n - 1)) / n);
+        if (w < 40) return;   // no room: the chips give way to the song
+        float x = rightEdge;
+        for (auto it = on.rbegin(); it != on.rend(); ++it)
+        {
+            x -= w;
+            roundRect (x, 23, w, 34, kTeal, 17);
+            roundRect (x + 2, 25, w - 4, 30, kBlack, 15);
+            textCentred (*it, x - 8, 23, w + 16, 34, 15, kTeal, 0.04f, 9);
+            x -= gap;
+        }
+    }
+
+    void tapTempo (const View& v)
+    {
+        textCentred ("TAP TEMPO", 0, 24, 640, 40, 28, kTeal, 0.2f);
+        const std::string bpm = std::to_string ((int) std::lround (std::clamp (v.bpm, 0.0f, 999.0f)));
+        const float cw = 120, gap = 12, total = bpm.size() * cw + (bpm.size() - 1) * gap;
+        for (size_t i = 0; i < bpm.size(); ++i)
+        {
+            const float x = 320 - total * 0.5f + i * (cw + gap);
+            roundRect (x, 82, cw, 176, kCard, 10);
+            textCentred (std::string (1, bpm[i]), x, 82, cw, 176, 140, kCream, 0, 60);
+            rect (x, 82 + 86.5f, cw, 3, kBlack);
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            const float cx = 320 - 54 + i * 36, cy = 296;
+            ellipse (cx, cy, 12, 12, kTeal);
+            if (i >= std::min (v.taps, 4)) ellipse (cx, cy, 9, 9, kBlack);
+        }
+        textCentred ("TAP B ON THE BEAT", 0, 334, 640, 40, 26, kMute, 0.1f);
+        textCentred ("ANY OTHER SWITCH TO STOP", 0, 376, 640, 30, 18, kOffText, 0.1f);
+    }
+
+    // holding two switches: a bar filling over the second, and what happens when it's full
+    void comboBar (const View& v)
+    {
+        roundRect (24, 388, 592, 70, kCream, 10);
+        roundRect (27, 391, 586, 64, kBlack, 8);
+        textAt ("KEEP HOLDING: " + v.comboTarget, 44, 410, 22, kTeal, 0.12f, false, 0, 552, 14);
+        roundRect (44, 430, 552, 14, kOff, 7);
+        const float w = 552 * std::clamp (v.combo, 0.0f, 1.0f);
+        if (w > 1) roundRect (44, 430, std::max (14.0f, w), 14, kCream, 7);
     }
 
     void tuner (const View& v)
@@ -396,6 +520,11 @@ struct Renderer::Impl
         roundRect (24, 72, 592, 286, kCard, 10);
         textCentred (v.preset, 24, 72, 592, 286, 124, kCream, 0.02f, 48);
         rect (24, 72 + 141.5f, 592, 3, kBlack);
+        if (v.held == Held::Squeeze)
+        {
+            roundRect (24, 372, 592, 86, v.blink ? kTeal : kTealDim, 10);
+            textCentred ("SQUEEZE", 24, 372, 592, 86, 64, kDark, 0.04f, 30);
+        }
     }
 
     void kaleidoscope (const View& v)
@@ -430,7 +559,10 @@ void Renderer::draw (const View& v, Picture& out)
         case Screen::Alert:  impl->alert (v); break;
         case Screen::Kuddle: impl->kuddle (v); break;
         case Screen::Kaleidoscope: impl->kaleidoscope (v); break;
+        case Screen::TapTempo: impl->tapTempo (v); break;
     }
+    const bool barOk = v.screen != Screen::Splash && v.screen != Screen::Alert && v.screen != Screen::Tuner;
+    if (barOk && v.combo >= 0) impl->comboBar (v);
     impl->pic = nullptr;
 }
 } // namespace ks::floor

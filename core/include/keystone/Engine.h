@@ -122,6 +122,10 @@ public:
     float runawayAmount() const { return runawayNow.load(); }
     // Vinyl brake (Groove: hold C): Lathe's brake on the whole sound
     void setBrake (bool on) { brakeHeld.store (on); }
+    // what the floor shows while a hold job runs (0.6.19)
+    bool squeezing() const { return squeezeHeld.load(); }
+    bool runawayHeldNow() const { return runawayHeld.load(); }
+    bool braking() const { return brakeHeld.load(); }
 
     // the rehearsal recorder hears the dry bass and the output of every block
     void setRecorder (Recorder* r) { recorder.store (r); }

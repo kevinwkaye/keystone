@@ -50,6 +50,34 @@ int main (int argc, char** argv)
     v.bank = 0; v.speckleHold = false; v.fx[2][0] = false; v.capture = "AMPEG SVT CLASSIC WITH 8X10 CAB";
     ok &= save ("stomp-long-capture", v);
 
+    // hold jobs (0.6.19)
+    v = {};
+    v.screen = Screen::Stomp;
+    v.bank = 0; v.capture = "EQD BLUMES"; v.fx[0][0] = true; v.driveVoice = 0; v.gloss = true; v.slap = true; v.fx[1][1] = true;
+    ok &= save ("hold-grit-gloss-slap", v);
+    v.driveVoice = 1; v.fx[0][2] = true; v.flipWord = "CUT"; v.watchReady = true;
+    ok &= save ("hold-grit-drive-cut", v);
+    v = {};
+    v.screen = Screen::Stomp;
+    v.bank = 2; v.capture = "EQD BLUMES"; v.fx[2][0] = v.fx[2][2] = true; v.fx[0][0] = true; v.gloss = true; v.held = Held::Runaway; v.blink = true;
+    ok &= save ("hold-glow-runaway", v);
+    v.held = Held::SpeckleHold; v.speckleHold = true;
+    ok &= save ("hold-glow-speckle", v);
+    v = {};
+    v.screen = Screen::Stomp;
+    v.bank = 1; v.capture = "EQD BLUMES"; v.fx[1][0] = v.fx[1][1] = true; v.combo = 0.6f; v.comboTarget = "KUDDLE";
+    ok &= save ("hold-groove-combo", v);
+    v = {};
+    v.screen = Screen::TapTempo; v.bpm = 124; v.taps = 3;
+    ok &= save ("hold-tap-tempo", v);
+    v = {};
+    v.screen = Screen::Song;
+    v.song = "Influencer"; v.part = "Chorus"; v.next = "Verse 2"; v.songNumber = 4; v.songCount = 12; v.bpm = 120; v.drone = true; v.slap = true; v.gloss = true;
+    ok &= save ("hold-song-chips", v);
+    v = {};
+    v.screen = Screen::Kuddle; v.preset = "Voodoo"; v.held = Held::Squeeze; v.blink = true;
+    ok &= save ("hold-kuddle-squeeze", v);
+
     v = {};
     v.screen = Screen::Tuner;
     v.note = "E"; v.cents = -12; v.muted = true;

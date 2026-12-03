@@ -13,6 +13,12 @@
 //   Alert   two red (or amber) cards over everything for a few seconds, then gone
 //   Kuddle  the preset's name
 //   Kaleidoscope  the loaded pedal's name in its colour, and the pedal it recreates
+//   TapTempo the tempo, huge, and a dot per tap (0.6.19)
+//
+// Hold jobs (0.6.19, the approved "Hold jobs on the floor" artboard): in Stomp each block
+// has a strip naming its hold job, teal when it's on; a job running only while held puts a
+// teal banner over the bank name; Song mode shows what's still on as chips; holding two
+// switches fills a bar along the bottom with what happens when it's full.
 //
 // The designs are drawn at 640 x 480 on the Keystone Pedal screens canvas; positions here
 // are in those units and halved when drawn.
@@ -26,7 +32,10 @@ namespace ks::floor
 {
 constexpr int kWidth = 320, kHeight = 240;
 
-enum class Screen { Splash, Song, Stomp, Tuner, Alert, Kuddle, Kaleidoscope };
+enum class Screen { Splash, Song, Stomp, Tuner, Alert, Kuddle, Kaleidoscope, TapTempo };
+
+// a hold job running only while its switch is down (as Controller::Held)
+enum class Held { None, Brake, Runaway, SpeckleHold, WatchLive, Squeeze };
 
 struct View
 {
@@ -43,7 +52,21 @@ struct View
     std::string capture;            // the Drive capture's short name
     bool fx[3][3] {};               // [bank][A to C] on
     bool drone = false;             // D
-    bool speckleHold = false;       // Glow's A block says HOLD
+    bool speckleHold = false;       // Speckle frozen (the light pulses; the screen shows it on B's strip)
+    bool gloss = false;             // Grit's hold B
+    bool slap = false;              // hold D, every bank and Song mode
+    int driveVoice = 0;             // Grit's A: 0 Edge, 1 Drive
+    std::string flipWord;           // Grit's C when on: CUT or GROWL
+    bool watchReady = false;        // Grit's hold C works the watch, not the tuner
+    Held held = Held::None;
+    bool blink = false;             // the held job's strip and banner flash with this
+
+    // Tap tempo
+    int taps = 0;
+
+    // a two-switch hold on its way (any screen but the splash, alerts and the tuner)
+    float combo = -1;               // 0..1; -1 none
+    std::string comboTarget;
 
     // Tuner
     std::string note;               // "E", "F#"; empty while no note is heard

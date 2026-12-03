@@ -155,6 +155,15 @@ public:
     // ---- the pedal's floor screen and lights ----
     bool effectOn (int bank, int sw) const;   // what tap A to C (sw 0..2) switches in that bank, on
     bool droneOn() const;                     // tap D's drone is holding a note
+    // a hold job running only while its switch is down (0.6.19)
+    enum class Held { None, Brake, Runaway, SpeckleHold, WatchLive, Squeeze };
+    Held heldJob() const;
+    bool tapping() const;                     // A+B armed tap tempo: B is the tap
+    int tapsSinceArmed() const;
+    double lastTapAt() const;                 // on the footswitch clock
+    // a two-switch hold on its way: how far (0..1) and what it does when full; -1 if none
+    struct ComboHold { float progress = -1; std::string target; };
+    ComboHold comboHold (double now) const;
     // The Drive capture's name for the floor screen: the short name set for it, otherwise
     // its own name. Short names are kept per capture file in settings.json and set with
     // {"t":"captureShort","file":"x.nam","name":"SVT"} (an empty name clears it).

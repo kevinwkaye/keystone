@@ -933,6 +933,19 @@ private:
         in.eyes.cents = m.tunerCents;
         in.eyes.bpm = engine.getParam (ks::P::Tempo);
         in.eyes.now = now;
+        // hold jobs (0.6.19)
+        const int held = (int) controller->heldJob();
+        if (held != heldWas) { heldWas = held; heldSince = now; }
+        in.eyes.held = held;
+        in.eyes.heldSince = heldSince;
+        const bool keystoneRig = ! kal && controller->rig() == 0;
+        in.gloss = keystoneRig && engine.getParam (ks::P::GlossOn) > 0.5f;
+        in.slap = keystoneRig && engine.getParam (ks::P::CompSlap) > 0.5f;
+        in.driveVoice = (int) std::lround (engine.getParam (ks::P::DriveVoice));
+        in.tapping = controller->tapping();
+        in.lastTap = controller->lastTapAt();
+        const auto combo = controller->comboHold (now);
+        in.combo = combo.progress;
         in.phone = link.phoneCount() > 0;
         in.watch = watchOn;
         in.watchLive = controller->watchLive();
@@ -978,6 +991,12 @@ private:
             v.cents = std::round (m.tunerCents);
             v.muted = engine.getParam (ks::P::TunerMute) > 0.5f;
         }
+        else if (in.tapping)
+        {
+            v.screen = ks::floor::Screen::TapTempo;
+            v.bpm = engine.getParam (ks::P::Tempo);
+            v.taps = controller->tapsSinceArmed();
+        }
         else if (kal)
         {
             v.screen = ks::floor::Screen::Kaleidoscope;
@@ -1015,7 +1034,22 @@ private:
             for (int b = 0; b < 3; ++b) for (int sw = 0; sw < 3; ++sw) v.fx[b][sw] = in.fx[b][sw];
             v.drone = in.drone;
             v.speckleHold = in.speckleHold;
+            v.driveVoice = in.driveVoice;
+            v.flipWord = engine.getParam (ks::P::PreBlendB) > 0.5f ? "CUT" : "GROWL";
+            v.watchReady = watchOn;
         }
+        // hold jobs on every screen that shows them (0.6.19)
+        v.held = (ks::floor::Held) held;
+        v.blink = std::fmod (now - heldSince, 0.8) < 0.4;
+        v.gloss = in.gloss;
+        v.slap = in.slap;
+        if (v.screen == ks::floor::Screen::Song) v.drone = in.drone;
+        if (combo.progress >= 0)
+        {
+            v.combo = std::round (combo.progress * 20.0f) / 20.0f;   // a step at a time, so the screen isn't redrawn every tick
+            v.comboTarget = combo.target;
+        }
+        if (held == 0) v.blink = false;
         screen.show (v);
     }
 
@@ -1097,6 +1131,7 @@ private:
     FloorPanel screen;   // the floor screen in the lid, on the EYESPI Beret
     // what the lights and screen follow
     double splashUntil = 0, partStartedAt = 0;
+    int heldWas = 0; double heldSince = 0;   // the hold job running, and since when (0.6.19)
     int lastSong = -1, audioLight = 0, lastDropouts = 0, screenTick = 0;
     bool projectorOn = false, watchWas = false, watchWasLive = false, audioWasOk = false, piWasHot = false, lightsWere = false;
     struct Alert { String top, bottom, note; bool warning = false; double until = 0; } alert;

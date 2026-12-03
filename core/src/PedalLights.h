@@ -25,9 +25,18 @@
 //              faint when it's off. When it's off here but on in another bank, a faint
 //              glow in that bank's colour instead (both other banks: they take turns).
 //              Glow's A (Speckle) pulses slowly while Speckle's Hold is on.
-//              D warm white when the drone is held. Song mode: A and C faint green, B
+//              D warm white when the drone is held. Grit's A paler for Edge, full for
+//              Drive (0.6.19). Song mode: A and C faint green, B
 //              green while there's a next part, D the drone. Tuner: all faint white, as
 //              any tap leaves it. Kuddle: amber, bright for each switch's effect when on.
+//
+//   Hold jobs (0.6.19), teal for all of them:
+//              a latched one on (Gloss on Grit's B, Slap on D) winks teal for a moment
+//              every two seconds over the switch's own state; one that runs only while
+//              held (brake or runaway on C, Speckle Hold on B, watch live on C, Kuddle's
+//              squeeze on D) is solid teal. Holding A and B (or Kuddle's C and D) fills the
+//              meter white over the second it takes. Tap tempo: everything dims but B,
+//              which flashes on the tempo you've tapped, and the meter flashes with it.
 //
 // Pure logic, no hardware: PixelLink sends the frame to the Pixel Trinkey.
 
@@ -56,6 +65,10 @@ constexpr Rgb kOk      { 0, 255, 0 };
 constexpr Rgb kBusy    { 255, 120, 0 };
 constexpr Rgb kBad     { 255, 0, 0 };
 constexpr Rgb kWhite   { 255, 200, 140 };   // warm, like the screen's cream
+constexpr Rgb kHold    { 0, 255, 160 };     // every hold job (0.6.19)
+constexpr Rgb kEdge    { 255, 140, 60 };    // Grit's A on Edge: paler than Drive's orange
+constexpr Rgb kFill    { 255, 243, 228 };   // the meter filling during a two-switch hold
+constexpr double kWinkEvery = 2.0, kWinkFor = 0.15;
 constexpr Rgb kBank[3] = { eyes::kGrit, eyes::kGroove, eyes::kGlow };
 
 constexpr float kFaint = 0.06f;      // an effect that's off: just enough to see the job
@@ -75,6 +88,12 @@ struct Input
     bool speckleHold = false;         // Speckle's Hold: Glow's A pulses while Speckle is on
     bool nextPart = false;            // Song mode: B has a part to go to
     bool kuddle[4] {};                // Kuddle: Mute, Auto wah, Room, Tape on
+    // hold jobs (0.6.19)
+    bool gloss = false, slap = false;
+    int driveVoice = 0;               // Grit's A: 0 Edge, 1 Drive
+    bool tapping = false;             // tap tempo armed
+    double lastTap = -10;             // the last tap, same clock as now
+    float combo = -1;                 // a two-switch hold on its way, 0..1; -1 none
 };
 
 inline Frame frame (const Input& in)
@@ -100,8 +119,28 @@ inline Frame frame (const Input& in)
     const bool song = ! kuddle && ! kal && in.eyes.footMode == 1;
     const int bank = std::clamp (in.eyes.bank, 0, 2);
 
+    const bool wink = std::fmod (std::max (0.0, in.eyes.now), kWinkEvery) < kWinkFor;
+    const int held = in.eyes.held;
+    // tap tempo's beat: a flash on each beat from your last tap
+    float beatPulse = 0;
+    if (in.tapping)
+    {
+        const double beatLen = 60.0 / std::clamp ((double) in.eyes.bpm, 40.0, 240.0);
+        const double ph = std::max (0.0, in.eyes.now - in.lastTap) / beatLen;
+        beatPulse = (float) std::exp (-(ph - std::floor (ph)) * 6.0);
+    }
+
     // meter
-    if (! tuner)
+    if (in.combo >= 0)
+    {
+        const int lit = (int) std::lround (std::clamp (in.combo, 0.0f, 1.0f) * 7.0f);
+        for (int i = 0; i < 7; ++i) if (i < lit) put (at::meter[i], kFill, 1.0f);
+    }
+    else if (in.tapping && ! tuner)
+    {
+        for (int i = 0; i < 7; ++i) put (at::meter[i], kWhite, 0.1f + 0.9f * beatPulse);
+    }
+    else if (! tuner)
     {
         if (in.pedalShow)
         {
@@ -137,6 +176,7 @@ inline Frame frame (const Input& in)
     else if (kuddle)
     {
         for (int i = 0; i < 4; ++i) put (at::foot[i], eyes::kKuddle, in.kuddle[i] ? 1.0f : kFaint);
+        if (held == eyes::kHeldSqueeze) put (at::foot[3], kHold, 1.0f);
     }
     else if (kal)
     {
@@ -149,6 +189,15 @@ inline Frame frame (const Input& in)
         put (at::foot[1], eyes::kSongGreen, in.nextPart ? 0.5f : kFaint);
         put (at::foot[2], eyes::kSongGreen, kFaint);
         put (at::foot[3], kWhite, in.drone ? 1.0f : kFaint);
+        if (in.slap && wink) put (at::foot[3], kHold, 1.0f);
+    }
+    else if (in.tapping)
+    {
+        // tap tempo: B flashes on the beat you've tapped, the rest wait
+        put (at::foot[0], kBank[bank], kFaint * 0.5f);
+        put (at::foot[1], kBank[bank], 0.15f + 0.85f * beatPulse);
+        put (at::foot[2], kBank[bank], kFaint * 0.5f);
+        put (at::foot[3], kWhite, kFaint * 0.5f);
     }
     else
     {
@@ -159,7 +208,8 @@ inline Frame frame (const Input& in)
                 // Speckle frozen on Hold: a slow pulse, once a second, so it reads as not following you
                 const bool pulse = bank == 2 && sw == 0 && in.speckleHold;
                 const float level = pulse ? 0.35f + 0.65f * (0.5f + 0.5f * (float) std::cos (in.eyes.now * 2.0 * 3.14159265)) : 1.0f;
-                put (at::foot[sw], kBank[bank], level);
+                const Rgb c = bank == 0 && sw == 0 && in.driveVoice == 0 ? kEdge : kBank[bank];
+                put (at::foot[sw], c, level);
                 continue;
             }
             int others[2], n = 0;
@@ -173,6 +223,11 @@ inline Frame frame (const Input& in)
             }
         }
         put (at::foot[3], kWhite, in.drone ? 1.0f : kFaint);
+        // hold jobs on top: latched ones wink, ones running while held are solid
+        if (bank == 0 && in.gloss && wink) put (at::foot[1], kHold, 1.0f);
+        if (in.slap && wink) put (at::foot[3], kHold, 1.0f);
+        if (held == eyes::kHeldSpeckle) put (at::foot[1], kHold, 1.0f);
+        if (held == eyes::kHeldBrake || held == eyes::kHeldRunaway || held == eyes::kHeldWatch) put (at::foot[2], kHold, 1.0f);
     }
     // the three spares stay dark
     return f;

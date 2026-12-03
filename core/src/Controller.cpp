@@ -117,6 +117,9 @@ struct Controller::State
     // each press of B is a tap; two seconds after the last one it hands B back
     bool tapArmed = false;
     double tapArmedAt = -10;
+    double footNow = 0;         // the footswitch clock at the last press or release
+    int tapsArmed = 0;          // taps since A+B armed it, for the floor's dots
+    double tapAtFoot = -10;     // the last tap, on the footswitch clock
     // Kaleidoscope
     bool kal = false, gigLock = false;
     int kalPick = 0;              // the pedal highlighted on the floor screen
@@ -842,9 +845,9 @@ void Controller::setlistOp (const std::string& op, int i, int to, const std::str
 // together swap Stomp and Song mode. Song mode, on press: A last song, B next part, C next
 // song, D as in Stomp. Kuddle and Kaleidoscope have their own maps, below.
 // ---------------------------------------------------------------------------------------
-void Controller::footswitchPress (int sw, double now) { s->logic.press (sw, now); }
-void Controller::footswitchRelease (int sw, double now) { s->logic.release (sw, now); }
-void Controller::footswitchCombo (int pair, bool down, double now) { if (down) s->logic.comboPress (pair, now); else s->logic.comboRelease (pair, now); }
+void Controller::footswitchPress (int sw, double now) { s->footNow = now; s->logic.press (sw, now); }
+void Controller::footswitchRelease (int sw, double now) { s->footNow = now; s->logic.release (sw, now); }
+void Controller::footswitchCombo (int pair, bool down, double now) { s->footNow = now; if (down) s->logic.comboPress (pair, now); else s->logic.comboRelease (pair, now); }
 void Controller::tick (double now)
 {
     s->logic.tick (now);
@@ -1042,6 +1045,40 @@ bool Controller::droneOn() const
     // as tap D sees it: a held drone that has died away on its own counts as off
     if (! s->droneHeld) return false;
     return engine.meters().droneLayers > 0 || steadyNow() - s->lastDTap < 2.0;
+}
+
+Controller::Held Controller::heldJob() const
+{
+    if (s->rig == 1) return engine.squeezing() ? Held::Squeeze : Held::None;
+    if (s->kal || s->footMode != 0) return Held::None;
+    if (engine.braking()) return Held::Brake;
+    if (engine.runawayHeldNow()) return Held::Runaway;
+    if (s->speckleHeld) return Held::SpeckleHold;
+    if (s->watchLive) return Held::WatchLive;
+    return Held::None;
+}
+
+bool Controller::tapping() const { return s->tapArmed; }
+int Controller::tapsSinceArmed() const { return s->tapsArmed; }
+double Controller::lastTapAt() const { return s->tapAtFoot; }
+
+Controller::ComboHold Controller::comboHold (double now) const
+{
+    ComboHold h;
+    if (tunerOn()) return h;
+    const double ab = s->logic.comboHeldFor (0, now), cd = s->logic.comboHeldFor (1, now);
+    const float k = (float) FootswitchLogic::kComboHoldSeconds;
+    if (ab >= 0 && (s->kal || s->rig == 1 || s->footMode == 0))
+    {
+        h.progress = std::clamp ((float) ab / k, 0.0f, 1.0f);
+        h.target = s->kal ? "KEYSTONE" : s->rig == 0 ? "KUDDLE" : s->gigLock ? "KEYSTONE" : "KALEIDOSCOPE";
+    }
+    else if (cd >= 0 && s->rig == 1 && ! s->kal)
+    {
+        h.progress = std::clamp ((float) cd / k, 0.0f, 1.0f);
+        h.target = "KEEP";
+    }
+    return h;
 }
 
 std::string Controller::captureShortName() const
@@ -1265,6 +1302,7 @@ void Controller::onFootswitch (int sw, int ev)
         {
             s->tapArmed = true;
             s->tapArmedAt = now();
+            s->tapsArmed = 0;
             queueToast ("TAP TEMPO");
             queueState();
         }
@@ -1277,7 +1315,7 @@ void Controller::onFootswitch (int sw, int ev)
         // own tap and hold jobs wait; any other switch ends tapping and does its job as usual
         if (sw == 1)
         {
-            if (ev == E::Down) { tapTempo (now()); s->tapArmedAt = now(); queueState(); }
+            if (ev == E::Down) { tapTempo (now()); s->tapArmedAt = now(); ++s->tapsArmed; s->tapAtFoot = s->footNow; queueState(); }
             return;
         }
         if (ev == E::Down) { s->tapArmed = false; queueState(); }

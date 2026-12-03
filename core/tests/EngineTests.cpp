@@ -3086,6 +3086,84 @@ static void testHevEyes()
 
 // Every light on the top plate: the wire order, status lights, the meter, the footswitch
 // lights (including an effect left on in another bank) and the spares staying dark.
+// Hold jobs on the floor (0.6.19): the lights, Hev's eyes and the controller's state
+static void testHoldJobs()
+{
+    std::printf ("\nHold jobs on the floor\n");
+    using namespace ks::lights;
+    using ks::eyes::Rgb;
+    Input in;
+    in.eyes.brightness = 1.0f;
+    in.eyes.now = 100.05;   // inside the wink
+    in.fx[0][0] = true;
+    auto f = frame (in);
+    CHECK (f[(size_t) at::foot[0]] == kEdge, "Grit's A on Edge: the paler orange");
+    in.driveVoice = 1;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[0]] == kBank[0], "on Drive: full orange");
+    in.gloss = true; in.slap = true;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[1]] == kHold && f[(size_t) at::foot[3]] == kHold, "Gloss and Slap on: B and D wink teal");
+    in.eyes.now = 101.0;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[1]] == ks::eyes::scale (kBank[0], kFaint) && f[(size_t) at::foot[3]] == ks::eyes::scale (kWhite, kFaint), "between winks they show their own state");
+    in.gloss = in.slap = false;
+    in.eyes.bank = 1; in.eyes.held = ks::eyes::kHeldBrake; in.eyes.heldSince = 100.0;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[2]] == kHold, "holding the brake: C solid teal");
+    in.eyes.now = 102.0;
+    f = frame (in);
+    CHECK (f[(size_t) at::leftEye].b < 60 && f[(size_t) at::leftEye].b > 0, "and Hev's eyes fade down as the record slows (blue %d of 255)", f[(size_t) at::leftEye].b);
+    in.eyes.held = ks::eyes::kHeldRunaway; in.eyes.bank = 2;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[2]] == kHold, "holding the runaway: C solid teal");
+    in.eyes.held = 0; in.eyes.brightness = 0.4f;
+    const auto plain = frame (in)[(size_t) at::leftEye];
+    in.eyes.held = ks::eyes::kHeldRunaway;
+    const auto flare = frame (in)[(size_t) at::leftEye];
+    CHECK (flare.b > plain.b, "the runaway makes the eyes flare (%d over %d)", flare.b, plain.b);
+    in.eyes.held = ks::eyes::kHeldSpeckle; in.eyes.brightness = 1.0f;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[1]] == kHold, "Speckle Hold: B solid teal");
+    in.eyes.held = 0;
+    in.combo = 0.5f;
+    f = frame (in);
+    int lit = 0; for (int i = 0; i < 7; ++i) lit += f[(size_t) at::meter[i]] == kFill;
+    CHECK (lit == 4, "halfway through holding A and B: the meter half full (%d of 7)", lit);
+    in.combo = -1; in.eyes.bank = 0; in.tapping = true; in.lastTap = in.eyes.now;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[1]] == kBank[0] && f[(size_t) at::foot[0]].r < 20, "tap tempo: B flashes on the beat, the rest wait");
+    in.tapping = false; in.eyes.rig = 1; in.eyes.held = ks::eyes::kHeldSqueeze;
+    f = frame (in);
+    CHECK (f[(size_t) at::foot[3]] == kHold, "Kuddle's squeeze: D solid teal");
+
+    // the controller
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_holds";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    Engine e; e.prepare (kSr, 128);
+    Controller c (e, dir.string(), (dir / "caps").string());
+    c.load();
+    double t = 10.0;
+    c.footswitchPress (0, t); c.footswitchPress (1, t + 0.02); t += 0.5; c.tick (t);
+    const auto h = c.comboHold (t);
+    CHECK (std::fabs (h.progress - 0.48f) < 0.05f && h.target == "KUDDLE", "holding A and B half a second: halfway to Kuddle (%.2f, %s)", h.progress, h.target.c_str());
+    CHECK (c.tapping(), "and tap tempo is armed meanwhile");
+    c.footswitchRelease (0, t); c.footswitchRelease (1, t); t += 0.1; c.tick (t);
+    CHECK (c.comboHold (t).progress < 0, "let go early: nothing on its way");
+    c.footswitchPress (1, t); c.footswitchRelease (1, t + 0.05); t += 0.6;
+    c.footswitchPress (1, t); c.footswitchRelease (1, t + 0.05); t += 0.1;
+    CHECK (c.tapsSinceArmed() == 2 && std::fabs (c.lastTapAt() - (t - 0.1)) < 0.01, "two taps counted for the dots");
+    c.footswitchPress (2, t); c.footswitchRelease (2, t + 0.05); t += 0.5; c.tick (t);
+    CHECK (! c.tapping(), "another switch ends tap tempo");
+    // Groove: hold C is the brake
+    while (c.bank() != 1) { c.footswitchPress (0, t); t += 0.6; c.tick (t); c.footswitchRelease (0, t); t += 0.2; c.tick (t); }
+    c.footswitchPress (2, t); t += 0.6; c.tick (t);
+    CHECK (c.heldJob() == Controller::Held::Brake, "Groove, C held: the brake is the held job");
+    c.footswitchRelease (2, t); t += 0.1; c.tick (t);
+    CHECK (c.heldJob() == Controller::Held::None, "let go: nothing held");
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
 static void testPedalLights()
 {
     std::printf ("\nPedal lights\n");
@@ -3115,7 +3193,7 @@ static void testPedalLights()
     in.fx[1][2] = in.fx[2][2] = true;   // C on in both other banks
     in.drone = true;
     f = frame (in);
-    CHECK (f[at::foot[0]] == kBank[0], "A on in Grit: bright orange");
+    CHECK (f[at::foot[0]] == kEdge, "A on in Grit (Edge, the default voice): bright, in the paler orange");
     CHECK (f[at::foot[1]] == ks::eyes::scale (kBank[1], kElsewhere), "B off in Grit but on in Groove: a faint purple glow");
     const auto c1 = frame (in)[at::foot[2]];
     in.eyes.now += 1.0;
@@ -3302,6 +3380,7 @@ int main (int argc, char** argv)
         testTuner();
         testHevEyes();
         testPedalLights();
+        testHoldJobs();
         testFloorController();
         testFloorScreen();
         testPedalJobs();
