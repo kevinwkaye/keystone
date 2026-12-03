@@ -1137,6 +1137,10 @@ static void testServiceButton()
     SB::Action a; SB::Stage st;
     press (1.0, a, st);
     CHECK (a == SB::Action::None, "a 1 s press does nothing");
+    press (1.6, a, st);
+    CHECK (a == SB::Action::None, "a 1.6 s press does nothing (a knock never shuts the rig down)");
+    press (2.5, a, st);
+    CHECK (a == SB::Action::Shutdown && st == SB::Stage::Shutdown, "hold 2.5 s and let go: shut down");
     press (4.0, a, st);
     CHECK (a == SB::Action::Shutdown && st == SB::Stage::Shutdown, "hold 4 s and let go: shut down");
     press (12.0, a, st);

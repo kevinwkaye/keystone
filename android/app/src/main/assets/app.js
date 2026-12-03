@@ -51,6 +51,7 @@ var KS = (function () {
     var m;
     try { m = typeof line === 'string' ? JSON.parse(line) : line; } catch (e) { return; }
     switch (m.t) {
+      case 'powerAck': S.powerSent = m.op; if (S.screen === 'health') queueRender(true); break;
       case 'schema':
         useSchema(m);
         try { localStorage.setItem('ks.schema', JSON.stringify(m)); } catch (e) {}
@@ -155,7 +156,7 @@ var KS = (function () {
     if (S.demo && status === 'connected') { S.demo = false; KSDemo.stop(); toast('KEYSTONE FOUND'); }
     if (status !== 'connected') { S.health = null; S.rtt = null; }
     S.link = status; S.linkDetail = detail || '';
-    if (status === 'connected') send({ t: 'hello', client: 'android', v: 1 });
+    if (status === 'connected') { S.powerSent = null; S.powerAsk = null; send({ t: 'hello', client: 'android', v: 1 }); }
     render(true);
   }
 
@@ -644,6 +645,24 @@ var KS = (function () {
       (connected() ? '' : '<span class="small" style="color:#F0997B">Join Keystone Wi-Fi first.</span>') +
       line + '</section>';
   }
+  // Shut down and Restart (0.6.18): asks first, in the card, then the Pi goes off cleanly
+  function powerCard() {
+    if (!(S.health && S.health.device === 'pi')) return '';
+    var ask = S.powerAsk, sent = S.powerSent;
+    var body;
+    if (sent) body = '<span class="small" style="font-size:15px;color:#F0C27B">' + (sent === 'off'
+        ? 'Shutting down. Wait for the Pi\'s light to go red before you unplug it. Press the Pi\'s power button to start it again.'
+        : 'Restarting. This app reconnects by itself in about a minute.') + '</span>';
+    else if (ask) body = '<span class="small" style="font-size:15px">' + (ask === 'off'
+        ? 'Shut down Keystone? Sound stops until you power it on again.'
+        : 'Restart Keystone? Sound stops for about a minute.') + '</span>' +
+      '<div class="pair"><button type="button" class="wide" data-act="powerCancel">Cancel</button>' +
+      '<button type="button" class="wide go" data-act="powerGo">' + (ask === 'off' ? 'Shut down' : 'Restart') + '</button></div>';
+    else body = '<div class="pair"><button type="button" class="wide" data-act="powerOff"' + (connected() ? '' : ' disabled') + '>Shut down</button>' +
+      '<button type="button" class="wide" data-act="powerRestart"' + (connected() ? '' : ' disabled') + '>Restart</button></div>' +
+      '<span class="small">Shuts the Pi down cleanly, so the card stays safe. The Pi\'s own power button does the same with one press.</span>';
+    return '<section class="card" style="gap:8px"><h2 class="label">Power</h2>' + body + '</section>';
+  }
   function onReport(m) {
     S.report = m;
     if (S.screen === 'health') queueRender(true);
@@ -838,7 +857,7 @@ var KS = (function () {
       '<div class="pair"><button type="button" class="wide" data-act="restartAudio">Restart audio</button><button type="button" class="wide" data-act="light">' + (Math.round(val('output.quality')) === 2 ? 'Effects full' : 'Effects light') + '</button></div>' +
       '<section class="card"><h2 class="label">Kaleidoscope</h2>' + gigLockRow() + '<span class="small">Fourteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>' +
       wifiCard() +
-      filesCard() + reportCard() + updateCard() + watchCards() +
+      filesCard() + reportCard() + updateCard() + watchCards() + powerCard() +
       '<button type="button" class="wide" data-go="recorder">Recorder' + (rec().on ? ': recording ' + clock(rec().s) : on('rec.on') ? ': ready' : ': off') + '</button>' +
       '<div class="small">If something goes wrong on stage, a warning strip appears across the top of Play. Tap it to come here.</div>' +
       nav('health') + '</section>';
@@ -1884,6 +1903,10 @@ var KS = (function () {
         break;
       }
       case 'reportSend': if (window.KeystoneNative && KeystoneNative.reportSend) { KeystoneNative.reportSend(S.reportNote || ''); S.report = { busy: true, state: 'making' }; render(true); } break;
+      case 'powerOff': S.powerAsk = 'off'; render(true); break;
+      case 'powerRestart': S.powerAsk = 'restart'; render(true); break;
+      case 'powerCancel': S.powerAsk = null; render(true); break;
+      case 'powerGo': if (S.powerAsk && send({ t: 'power', op: S.powerAsk })) { S.powerSent = S.powerAsk; S.powerAsk = null; render(true); } break;
       case 'reportShare': if (window.KeystoneNative && KeystoneNative.reportShare) KeystoneNative.reportShare(); break;
       case 'filesPick': if (window.KeystoneNative && KeystoneNative.filesPick) KeystoneNative.filesPick(); break;
       case 'filesCancel': if (window.KeystoneNative && KeystoneNative.filesCancel) KeystoneNative.filesCancel(); break;

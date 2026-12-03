@@ -177,7 +177,7 @@ private:
            #if JUCE_LINUX
             // each of these can take a few seconds: Keystone stopping doesn't wait for them all
             if (! threadShouldExit()) addText ("system.txt", systemFacts());
-            if (! threadShouldExit()) addText ("journal.txt", cmd ({ "journalctl", "-u", "keystone", "-u", "keystone-update", "-u", "keystone-wifi", "-u", "keystone-power",
+            if (! threadShouldExit()) addText ("journal.txt", cmd ({ "journalctl", "-u", "keystone", "-u", "keystone-update", "-u", "keystone-wifi", "-u", "keystone-power", "-u", "systemd-logind",
                                            "-u", "keystone-performance", "--since", "-12h", "-n", "6000", "--no-pager", "-o", "short-iso" }, 15));
             if (! threadShouldExit()) addText ("kernel.txt", cmd ({ "journalctl", "-k", "-b", "-n", "1500", "--no-pager", "-o", "short-iso" }, 15));
             if (! threadShouldExit()) addText ("previous-boot.txt", cmd ({ "journalctl", "-b", "-1", "-n", "400", "--no-pager", "-o", "short-iso" }, 15));

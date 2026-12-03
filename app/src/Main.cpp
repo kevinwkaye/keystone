@@ -28,6 +28,7 @@
 #include "SystemHealth.h"
 #include "Projector.h"
 #include "ServicePin.h"
+#include "PowerKey.h"
 #include "SystemdWatchdog.h"
 #include "Report.h"
 #include "keystone/ServiceButton.h"
@@ -326,6 +327,17 @@ public:
                 {
                     if (line.contains ("\"op\":\"make\"")) Logger::writeToLog ("Report: phone " + String (client) + " asked for one");
                     link.send (client, reports.handle (line));
+                    return;
+                }
+                if (line.contains ("\"t\":\"power\""))
+                {
+                    // Shut down and Restart on the phone's Rig card (0.6.18)
+                    const auto op = JSON::parse (line).getProperty ("op", var()).toString();
+                    if (op == "off" || op == "restart")
+                    {
+                        link.send (client, "{\"t\":\"powerAck\",\"op\":\"" + op + "\"}");
+                        requestPower (op == "off" ? "off" : "reboot", "the phone");
+                    }
                     return;
                 }
                 if (line.contains ("\"watchHello\""))
@@ -825,6 +837,7 @@ private:
         controller->tick (now);
         // the service button on the back, 20 times a second (0.6.2)
         if (++serviceTick >= 5) { serviceTick = 0; tickServiceButton (now); }
+        if (serviceTick == 0) tickPowerKey (now);
         flush();
         // the pedal's lights about 50 times a second (Song mode's fade and the tuner want it
         // smooth), the floor screen about 25
@@ -949,7 +962,7 @@ private:
         in.nextPart = cur + 1 < controller->songCount() && controller->isPart (cur + 1);
         const ks::P kud[4] = { ks::P::KMuteOn, ks::P::KWahOn, ks::P::KRoomOn, ks::P::KTapeOn };
         for (int i = 0; i < 4; ++i) in.kuddle[i] = engine.getParam (kud[i]) > 0.5f;
-        lights.show (ks::lights::frame (in), now);
+        if (powerAsked < 0 || now - powerAsked > 60.0) lights.show (ks::lights::frame (in), now);   // dark while it shuts down
         if (lights.connected() != lightsWere)
         {
             lightsWere = lights.connected();
@@ -968,7 +981,7 @@ private:
             v.alertBottom = alert.bottom.toStdString();
             v.alertNote = alert.note.toStdString();
             v.alertWarning = alert.warning;
-            v.alertSeconds = (int) std::ceil (alert.until - now);
+            v.alertSeconds = powerAsked >= 0 ? 0 : (int) std::ceil (alert.until - now);   // no countdown while it shuts down
         }
         else if (m.tunerOn)
         {
@@ -1019,6 +1032,42 @@ private:
         screen.show (v);
     }
 
+    // Shut down or restart the Pi (0.6.18): the service button, the Pi's own power button and
+    // the phone all come through here. keystone-power.path sees power.json and does it as root
+    // (pi/keystone-power.sh). Settings are saved first, the floor screen says so and the lights go out.
+    void requestPower (const String& what, const String& from)
+    {
+        const bool off = what == "off";
+        if (powerAsked >= 0 && Time::getMillisecondCounterHiRes() * 0.001 - powerAsked < 30.0) return;   // already going
+        powerAsked = Time::getMillisecondCounterHiRes() * 0.001;
+        Logger::writeToLog ((off ? "Shutting the Pi down, asked by " : "Restarting the Pi, asked by ") + from);
+        controller->notify (off ? "SHUTTING DOWN" : "RESTARTING");
+        raiseAlert (off ? "SHUTTING" : "RESTARTING", off ? "DOWN" : "", off ? "HEV'S GOING TO SLEEP" : "BACK IN A MINUTE", false, powerAsked);
+        alert.until = powerAsked + 120.0;
+        flush();
+        updateFloor (powerAsked);
+        lights.off();
+       #if JUCE_LINUX
+        DynamicObject::Ptr p (new DynamicObject());
+        p->setProperty ("do", what);
+        p->setProperty ("from", from);
+        p->setProperty ("at", Time::currentTimeMillis());
+        home.getChildFile ("power.json").replaceWithText (JSON::toString (var (p.get())));
+       #endif
+    }
+
+    // the Pi 5's own power button: one press shuts down. systemd-logind is told to do the same
+    // (keystone-maintain.sh), so whichever acts first, the Pi goes off cleanly.
+    void tickPowerKey (double now)
+    {
+        if (powerKey.pressed (now)) requestPower ("off", "the Pi's power button");
+        if (powerKey.problem != powerKeyLogged)
+        {
+            powerKeyLogged = powerKey.problem;
+            Logger::writeToLog (powerKey.problem.isEmpty() ? String ("Power button: reading it") : "Power button: " + powerKey.problem);
+        }
+    }
+
     // the service button: jobs happen on letting go (see keystone/ServiceButton.h)
     void tickServiceButton (double now)
     {
@@ -1047,19 +1096,7 @@ private:
             }
             serviceStage = stage;
         }
-        if (action == SB::Action::Shutdown)
-        {
-            Logger::writeToLog ("Service button: shutting the Pi down");
-            controller->notify ("SHUTTING DOWN");
-            flush();
-           #if JUCE_LINUX
-            // keystone-power.path sees this and powers the Pi off as root (pi/keystone-power.sh)
-            DynamicObject::Ptr p (new DynamicObject());
-            p->setProperty ("do", "off");
-            p->setProperty ("at", Time::currentTimeMillis());
-            home.getChildFile ("power.json").replaceWithText (JSON::toString (var (p.get())));
-           #endif
-        }
+        if (action == SB::Action::Shutdown) requestPower ("off", "the service button");
         else if (action == SB::Action::WifiReset)
         {
             // Keystone's own network off: the Pi goes back onto the networks it knows, your hotspot
@@ -1116,6 +1153,9 @@ private:
     Watchdog watchdog;
     Time lastPedalFileTime;
     ServicePin servicePin;
+    PowerKey powerKey;
+    String powerKeyLogged = "-";
+    double powerAsked = -1;
     ks::ServiceButton serviceButton;
     ks::ServiceButton::Stage serviceStage = ks::ServiceButton::Stage::Idle;
     int serviceTick = 0;

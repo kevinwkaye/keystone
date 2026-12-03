@@ -42,7 +42,7 @@ fi
 # for every boot after. Keystone only looks for the screen when it starts, and only picks up
 # new groups when it starts, so it's restarted once if anything changed.
 FLOOR_CHANGED=0
-for g in spi gpio dialout; do
+for g in spi gpio dialout input; do
     if getent group "$g" >/dev/null && ! id -nG keystone 2>/dev/null | grep -qw "$g"; then
         usermod -aG "$g" keystone && log "Keystone joined the $g group for the floor screen and lights" && FLOOR_CHANGED=1
     fi
@@ -61,6 +61,14 @@ fi
 if [ "$FLOOR_CHANGED" = 1 ]; then
     log "Restarting Keystone once so it finds the floor screen and lights"
     systemctl restart --no-block keystone
+fi
+# the Pi's power button (0.6.18): one press shuts down. Keystone reads the button itself (input
+# group, above); systemd-logind is told to power off on it too, for when Keystone isn't running.
+if [ -f "$CUR/pi/keystone-logind.conf" ] && ! cmp -s "$CUR/pi/keystone-logind.conf" /etc/systemd/logind.conf.d/keystone.conf; then
+    mkdir -p /etc/systemd/logind.conf.d
+    install -m 644 "$CUR/pi/keystone-logind.conf" /etc/systemd/logind.conf.d/keystone.conf
+    systemctl try-restart systemd-logind >/dev/null 2>&1
+    log "The Pi's power button now shuts it down with one press"
 fi
 # the watchdogs (0.6.15): the Pi's hardware watchdog, kept going by systemd, reboots the Pi
 # if it locks up; a kernel panic reboots after 5 s. Both take effect straight away.

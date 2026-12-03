@@ -1,11 +1,11 @@
 #pragma once
 // The service button on the back of the pedal (0.6.2): a Maplin push to break switch between
-// Pi pin 37 (GPIO 26) and pin 39 (ground), read with the Pi's pull-up on. Push to break, so the
+// GPIO 3 and ground through the Beret's STEMMA QT socket (0.6.16), read with the pull-up on. Push to break, so the
 // pin reads low normally and high while it's pressed. Nothing fitted reads high too.
 //
 // Jobs, decided when you let go, so a broken wire (which reads as a press that never ends)
 // can't shut the rig down or touch the Wi-Fi:
-//   hold 3 s, let go    shut the Pi down cleanly
+//   hold 2 s, let go    shut the Pi down cleanly (3 s before 0.6.18)
 //   hold 10 s, let go   Keystone's Wi-Fi off, so the Pi goes back onto your phone's hotspot
 //   held over 20 s      treated as a fault (stuck or a broken wire) and ignored until it lets go
 // A press already down when Keystone starts is ignored until it lets go, so a button held
@@ -20,7 +20,7 @@ namespace ks
 class ServiceButton
 {
 public:
-    static constexpr double kShutdownHold = 3.0;
+    static constexpr double kShutdownHold = 2.0;
     static constexpr double kWifiHold = 10.0;
     static constexpr double kStuckHold = 20.0;
     static constexpr double kSettle = 0.05;   // a level has to hold this long to count (contact bounce)
