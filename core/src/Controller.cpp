@@ -21,6 +21,11 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <cstdio>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -274,16 +279,29 @@ static json readJsonOrBackup (const fs::path& dataDir, const char* name, const s
 
 static void writeJsonAtomic (const fs::path& p, const json& j)
 {
+    // written to a .tmp, flushed to the card, then renamed over the old file and the folder
+    // flushed too, so pulling the power straight after a save can't lose it or leave an empty
+    // file that start-up would swap for an older daily backup (0.6.19)
     std::error_code ec;
     fs::create_directories (p.parent_path(), ec);
     const auto tmp = p.string() + ".tmp";
+    const std::string text = j.dump (2);
     {
-        std::ofstream f (tmp, std::ios::trunc);
-        if (! f) return;
-        f << j.dump (2);
+        std::FILE* f = std::fopen (tmp.c_str(), "wb");
+        if (f == nullptr) return;
+        const bool ok = std::fwrite (text.data(), 1, text.size(), f) == text.size() && std::fflush (f) == 0;
+#ifndef _WIN32
+        if (ok) ::fsync (::fileno (f));
+#endif
+        std::fclose (f);
+        if (! ok) { fs::remove (tmp, ec); return; }
     }
     fs::rename (tmp, p, ec);
     if (ec) { fs::remove (p, ec); fs::rename (tmp, p, ec); }
+#ifndef _WIN32
+    const int dir = ::open (p.parent_path().c_str(), O_RDONLY);
+    if (dir >= 0) { ::fsync (dir); ::close (dir); }
+#endif
 }
 
 // Puts a saved song's or preset's values into the engine
@@ -295,6 +313,12 @@ static void applyValues (Engine& engine, const std::map<std::string, float>& val
         if (p >= 0) engine.setParam ((P) p, v);
     }
 }
+
+// The defaults that moved in 0.6.19 (setlist version 11): Edge breaks up when you dig in
+// (it sounded like off), and Bitrot's sub stays out from under the kick drum
+static const std::pair<const char*, std::pair<float, float>> kMoved0619[] = {
+    { "drive.edge.gain", { 3.0f, 4.0f } }, { "drive.edge.mode", { 1.0f, 0.0f } },
+    { "bitrot.sub", { 0.6f, 0.35f } }, { "bitrot.floorHz", { 1.0f, 2.0f } } };
 
 // A saved list: the setlist (Keystone's songs and parts) or Kuddle's presets. Values not
 // in the file, or from older versions that have since gone, get today's defaults.
@@ -338,6 +362,10 @@ static std::vector<Controller::Song> readList (const json& j, const std::map<std
             // halls, rooms and plates no longer shimmer unless you ask (the Shimmer type still does)
             if (was ("reverb.shimmer", 0.3f) && ! was ("reverb.type", 8.0f)) song.values["reverb.shimmer"] = 0.0f;
         }
+        // setlist version 11 (0.6.19): only values still on the old defaults move; ones you'd changed stay
+        if (parts && version < 11)
+            for (const auto& [id, ab] : kMoved0619)
+                if (std::fabs (song.values[id] - ab.first) < 1.0e-3f) song.values[id] = ab.second;
         // setlist version 10 (0.6.7): Gloss is a pad now, and pads sit clean after the
         // preamp. Songs still on the old Into drive default move; ones you'd changed stay.
         if (parts && version < 10 && std::fabs (song.values["gloss.place"]) < 1.0e-3f) song.values["gloss.place"] = 2.0f;
@@ -399,6 +427,13 @@ void Controller::load()
                 const int i = findParam (it.key().c_str());
                 if (i >= 0 && ! isGlobal (i) && it.value().is_number()) s->myDefaults[it.key()] = it.value().get<float>();
             }
+        // your own defaults saved before 0.6.19 move the same way as the songs, once
+        if (st.value ("defaultsVersion", 0) < 11)
+            for (const auto& [id, ab] : kMoved0619)
+            {
+                auto f = s->myDefaults.find (id);
+                if (f != s->myDefaults.end() && std::fabs (f->second - ab.first) < 1.0e-3f) f->second = ab.second;
+            }
     }
     s->recorder->setEnabled (value (P::RecOn) > 0.5f);
 
@@ -451,7 +486,7 @@ void Controller::useBandSetlist (bool backup)
 void Controller::saveSetlist() const
 {
     json j;
-    j["version"] = 10;
+    j["version"] = 11;
     j["current"] = s->current;
     j["songs"] = json::array();
     for (const auto& song : s->songs)
@@ -479,6 +514,7 @@ void Controller::saveSettings() const
     j["footMode"] = s->footMode;
     j["gigLock"] = s->gigLock;
     j["myDefaults"] = s->myDefaults;
+    j["defaultsVersion"] = 11;
     j["wifi"] = { { "on", s->wifiOn }, { "ssid", s->wifiSsid }, { "pass", s->wifiPass } };
     writeJsonAtomic (toPath (dataDir) / "settings.json", j);
 }
@@ -1925,7 +1961,11 @@ std::string Controller::defaultMessage (const std::string& line)
     auto same = [] (float x, float y) { return std::fabs (x - y) < 1.0e-4f; };
     if (op == "save")
     {
-        // what you have now becomes the default: count the songs still on the old one
+        // what you have now becomes the default, and every song follows it straight away,
+        // setting by setting: a setting a song still has on the old default moves to the new
+        // one, a setting you changed for that song stays. Saved to disk before replying, so
+        // it's there after a restart (0.6.19; before, songs only moved if you tapped Update,
+        // and one changed setting kept a song's whole effect on the old default).
         s->lastDefault = { module, {}, {} };
         for (int i : ps)
         {
@@ -1935,23 +1975,30 @@ std::string Controller::defaultMessage (const std::string& line)
             s->myDefaults[id] = value ((P) i);
         }
         saveSettings();
-        int stale = 0;
+        int moved = 0, kept = 0;
         for (int k = 0; k < songCount(); ++k)
         {
-            bool onOld = true, onNew = true;
-            const auto& vals = s->songs[(size_t) k].values;
+            auto& vals = s->songs[(size_t) k].values;
+            bool any = false, own = false;
             for (auto& [id, old] : s->lastDefault.before)
             {
-                const auto f = vals.find (id);
+                const float now = s->lastDefault.after[id];
+                if (same (old, now)) continue;
+                auto f = vals.find (id);
                 const float v = f != vals.end() ? f->second : old;
-                onOld = onOld && same (v, old);
-                onNew = onNew && same (v, s->lastDefault.after[id]);
+                if (same (v, old)) { vals[id] = now; any = true; }
+                else if (! same (v, now)) own = true;
             }
-            if (onOld && ! onNew) ++stale;
+            if (any) ++moved;
+            if (own) ++kept;
         }
+        if (moved) saveSetlist();
+        queueState();
         a["ok"] = true;
-        a["stale"] = stale;
-        if (onLog) onLog ("Saved your default for " + module);
+        a["moved"] = moved;
+        a["kept"] = kept;
+        a["stale"] = 0;   // older phone apps: nothing left to update
+        if (onLog) onLog ("Saved your default for " + module + ": " + std::to_string (moved) + " songs follow it, " + std::to_string (kept) + " keep some of their own");
         return dumps (a);
     }
     if (op == "apply")

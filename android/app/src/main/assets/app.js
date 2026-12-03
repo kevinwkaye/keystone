@@ -933,16 +933,17 @@ var KS = (function () {
     var has = S.schema && S.schema.params.some(function (p) { return p.module === mod && !p.global && !p.hidden && !/\.on$/.test(p.id); });
     if (!has || mod === 'tempo' || mod === 'recorder' || mod === 'footswitch' || mod === 'output') return '';
     var a = S.defAck && S.defAck.module === mod ? S.defAck : null, after = '';
-    if (a && a.op === 'save' && a.ok) after = a.stale > 0
-      ? '<div class="defnote"><span style="font-size:16px;font-weight:700">Saved. ' + a.stale + ' song' + (a.stale === 1 ? '' : 's') + ' still use' + (a.stale === 1 ? 's' : '') + ' the old ' + esc(title) + ' default.</span>' +
-        '<span class="small">Update them too? Songs where you changed ' + esc(title) + ' keep their own settings.</span>' +
-        '<div class="pair"><button type="button" class="wide go" data-def="apply">Update those ' + a.stale + '</button><button type="button" class="wide" data-def="done">Just new songs</button></div></div>'
-      : '<div class="defnote"><span class="small">Saved. New songs start with it.</span></div>';
+    if (a && a.op === 'save' && a.ok) {
+      // 0.6.19: every song follows straight away, setting by setting
+      var mv = a.moved || 0, kp = a.kept || 0, songs = function (n) { return n + ' song' + (n === 1 ? '' : 's'); };
+      after = '<div class="defnote"><span style="font-size:16px;font-weight:700">Saved. ' + (mv ? songs(mv) + ' now start' + (mv === 1 ? 's' : '') + ' with it.' : 'New songs start with it.') + '</span>' +
+        (kp ? '<span class="small">' + songs(kp) + ' kept a ' + esc(title) + ' setting you changed for ' + (kp === 1 ? 'it' : 'them') + '. Everything else follows your default.</span>' : '<span class="small">It stays after a restart.</span>') + '</div>';
+    }
     else if (a && a.op === 'apply' && a.ok) after = '<div class="defnote"><span class="small">Done: ' + a.moved + ' song' + (a.moved === 1 ? '' : 's') + ' updated.</span></div>';
     else if (a && a.op === 'reset' && a.ok) after = '<div class="defnote"><span class="small">Back to your default. Save the song to keep it, or Revert to undo.</span></div>';
     else if (a && !a.ok) after = '<div class="defnote"><span class="small">' + esc(a.why || 'That didn\'t work') + '</span></div>';
     return '<section class="card" style="gap:10px"><h2 class="label">Your default for ' + esc(title) + '</h2>' +
-      '<span class="small">What a new song starts with, and what Reset goes back to. Switching it on or off isn\'t part of it.</span>' +
+      '<span class="small">Every song starts with it, except settings you changed for a song. Reset goes back to it. Switching it on or off isn\'t part of it.</span>' +
       '<div class="pair"><button type="button" class="wide go" data-def="save">Save as my default</button><button type="button" class="wide" data-def="reset">Reset to my default</button></div>' + after + '</section>';
   }
 

@@ -216,6 +216,10 @@ public:
         sweepMix.setTime (0.02f, sr); sweepMix.reset (0.0f);
         hzNow = std::log (6000.0f);
         hzGlide = onePoleCoef (0.012f, sr);
+        // 0.6.19: a dip in the low mids on the synth alone, so its square's harmonics don't
+        // pile up where the kick and the guitars sit (the drummer heard mud at rehearsal)
+        tidy.peak (kTidyHz, 0.8f, kTidyDb, sr);
+        tidy.reset();
     }
     void reset() { /* the engine clears itself in prepare */ }
     void update (const Vals& v)
@@ -250,6 +254,7 @@ public:
             std::copy (buf + at, buf + at + m, right.begin());
             eng.process (buf + at, right.data(), m, p);
         }
+        for (int i = 0; i < n; ++i) buf[i] = tidy.process (buf[i]);
     }
     float lock() const { return eng.uiLock.load (std::memory_order_relaxed); }
     bool sounding() const { return eng.gate(); }   // its gate is open: a note is playing
@@ -289,6 +294,8 @@ public:
 private:
     static constexpr int kChunk = 256;
     static constexpr int kCoefEvery = 16;
+    static constexpr float kTidyHz = 250.0f, kTidyDb = -4.0f;
+    Biquad tidy;
     float sr = 48000.0f, hzWant = 8.7f, hzNow = 8.7f, hzGlide = 0.0f, res = 0.55f;
     Svf lpA, lpB;
     Smoothed sweepMix;

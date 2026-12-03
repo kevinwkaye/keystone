@@ -70,13 +70,13 @@ struct ParamInfo
     P(DriveVoice,     "drive.voice",     "Voice",         "drive",   "Editing voice",  Choice, 0,    1,    0,    "",   "Edge|Drive", None) \
     P(DriveSource,    "drive.source",    "Drive source",  "drive",   "Source",         Choice, 0,    1,    0,    "",   "Capture|Model", None) \
     P(EdgeSource,     "drive.edge.source","Edge source",  "drive",   "Source",         Choice, 0,    1,    1,    "",   "Capture|Model", None) \
-    P(EdgeGain,       "drive.edge.gain", "Gain",          "drive",   "Voice settings", Flip,   0,    10,   3,    "",   "",   None) \
+    P(EdgeGain,       "drive.edge.gain", "Gain",          "drive",   "Voice settings", Flip,   0,    10,   4,    "",   "",   None) \
     P(EdgeTone,       "drive.edge.tone", "Tone",          "drive",   "Voice settings", Flip,   0,    10,   6.5f, "",   "",   None) \
     P(EdgeLevel,      "drive.edge.level","Level",         "drive",   "Voice settings", Flip,   -12,  12,   0,    "dB", "",   None) \
     P(EdgeLowCut,     "drive.edge.lowcut","Low cut",      "drive",   "Voice settings", Flip,   20,   300,  70,  "Hz", "",   Log) \
     P(EdgePresence,   "drive.edge.presence","Presence",   "drive",   "Voice settings", Flip,   -6,   6,    2,    "dB", "",   None) \
     P(EdgeGate,       "drive.edge.gate", "Gate",          "drive",   "Voice settings", Flip,   -90,  -30,  -70,  "dB", "",   None) \
-    P(EdgeMode,       "drive.edge.mode", "Clipping",      "drive",   "Clipping (model only)", Choice, 0, 2, 1,  "",   "LED|Clean|Silicon", None) \
+    P(EdgeMode,       "drive.edge.mode", "Clipping",      "drive",   "Clipping (model only)", Choice, 0, 2, 0,  "",   "LED|Clean|Silicon", None) \
     P(DriveGain,      "drive.drive.gain","Gain",          "drive",   "Voice settings", Flip,   0,    10,   6.5f, "",   "",   None) \
     P(DriveTone,      "drive.drive.tone","Tone",          "drive",   "Voice settings", Flip,   0,    10,   6.5f, "",   "",   None) \
     P(DriveLevel,     "drive.drive.level","Level",        "drive",   "Voice settings", Flip,   -12,  12,   1.5f,   "dB", "",   None) \
@@ -90,15 +90,17 @@ struct ParamInfo
     P(DriveLowInto,   "drive.lowInto",   "Low end into drive","drive","Behaviour",     Slider, 0,    1,    0,    "%",  "None|Full", Hidden) \
     P(BitrotOn,       "bitrot.on",       "On",            "bitrot",  "",               Toggle, 0,    1,    0,    "",   "",   None) \
     P(BitrotSquare,   "bitrot.square",   "Square",        "bitrot",  "Voices",         Flip,   0,    1,    0.5f, "%",  "",   None) \
-    P(BitrotSub,      "bitrot.sub",      "Sub",           "bitrot",  "Voices",         Flip,   0,    1,    0.6f, "%",  "",   None) \
+    P(BitrotSub,      "bitrot.sub",      "Sub",           "bitrot",  "Voices",         Flip,   0,    1,    0.35f, "%", "",   None) \
     P(BitrotOsc,      "bitrot.osc",      "Oscillator",    "bitrot",  "Voices",         Flip,   0,    1,    0.5f, "%",  "",   None) \
     P(BitrotClean,    "bitrot.clean",    "Clean bass",    "bitrot",  "Voices",         Flip,   0,    1,    0.5f, "%",  "",   None) \
     P(BitrotVol,      "bitrot.vol",      "Level",         "bitrot",  "Voices",         Flip,   0,    1,    0.4f, "%",  "",   None) \
+    /* 0.6.19: how far the synth follows how hard you play (0 plays every note at one level) */ \
+    P(BitrotDyn,      "bitrot.dyn",      "Dynamics",      "bitrot",  "Voices",         Flip,   0,    1,    0.8f, "%",  "",   None) \
     P(BitrotSubInt,   "bitrot.subInt",   "Divide by",     "bitrot",  "Sub",            Choice, 0,    7,    0,    "",   "2|3|4|5|6|7|8|9", None) \
     P(BitrotSubRoot,  "bitrot.subRoot",  "Divides",       "bitrot",  "Sub",            Choice, 0,    1,    0,    "",   "Square|Oscillator", None) \
     P(BitrotSubMix,   "bitrot.subMix",   "Sub blend",     "bitrot",  "Sub",            Choice, 0,    1,    0,    "",   "Sum and difference|Plain divide", None) \
     P(BitrotFloor,    "bitrot.floor",    "Floor",         "bitrot",  "Sub",            Toggle, 0,    1,    1,    "",   "",   None) \
-    P(BitrotFloorHz,  "bitrot.floorHz",  "Floor at",      "bitrot",  "Sub",            Choice, 0,    2,    1,    "",   "25 Hz|30 Hz|40 Hz", None) \
+    P(BitrotFloorHz,  "bitrot.floorHz",  "Floor at",      "bitrot",  "Sub",            Choice, 0,    2,    2,    "",   "25 Hz|30 Hz|40 Hz", None) \
     P(BitrotOscInt,   "bitrot.oscInt",   "Harmonic",      "bitrot",  "Oscillator",     Choice, 0,    7,    1,    "",   "x1|x2|x3|x4|x5|x6|x7|x8", None) \
     P(BitrotOscRoot,  "bitrot.oscRoot",  "Root",          "bitrot",  "Oscillator",     Choice, 0,    2,    0,    "",   "Unison|Oct down|Two down", None) \
     P(BitrotBend,     "bitrot.bend",     "Bend",          "bitrot",  "Oscillator",     Flip,   0,    1,    0,    "%",  "",   None) \

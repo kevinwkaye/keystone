@@ -783,10 +783,11 @@ static void testBitrotLevel()
     for (int place = 0; place < 3; ++place)
     {
         const double on = level (true, place, 0.4f);
-        CHECK (on - off > 1.5 && on - off < 4.5, "Bitrot %s at Level 40%%: %+.1f dB against off (mark +1.5 to +4.5, aim +3)", where[place], on - off);
+        // 0.6.19: level with off, so stamping on it never jumps the volume (it was +3 dB)
+        CHECK (std::fabs (on - off) < 1.5, "Bitrot %s at Level 40%%: %+.1f dB against off (mark within 1.5, aim 0)", where[place], on - off);
     }
     const double quiet = level (true, 1, 0.2f), loud = level (true, 1, 0.8f);
-    CHECK (loud > quiet + 6.0 && quiet < off + 1.0, "Level is a gain stage: 20%% %+.1f dB, 80%% %+.1f dB", quiet - off, loud - off);
+    CHECK (loud > quiet + 6.0 && quiet < off - 1.0, "Level is a gain stage: 20%% %+.1f dB, 80%% %+.1f dB", quiet - off, loud - off);
 }
 
 // Bitrot holds its level: once it has settled it no longer rides each note, sags under a
@@ -806,12 +807,13 @@ static void testBitrotSteady()
         return in;
     };
     auto add = [] (std::vector<float>& to, const std::vector<float>& x) { to.insert (to.end(), x.begin(), x.end()); };
-    auto run = [&] (std::vector<float> in)
+    auto run = [&] (std::vector<float> in, float dynamics = 0.0f)
     {
         for (auto& x : in) x += hiss (rng);
         Engine e; e.prepare (kSr, 480);
         e.setParam (P::BitrotOn, 1);
         e.setParam (P::BitrotClean, 0);   // the synth alone
+        e.setParam (P::BitrotDyn, dynamics);   // 0: the level match alone, as this test was written for
         std::vector<float> y (in.size());
         for (size_t i = 0; i < in.size(); i += 480)
         {
@@ -846,6 +848,13 @@ static void testBitrotSteady()
         double lo = 1e9;
         for (double t = 6.0; t < 10.0; t += 0.25) lo = std::min (lo, db (y, t, t + 0.25));
         CHECK (steady - lo < 4.0, "a softer bar: the synth dips %.1f dB at most (mark under 4, the old engine dipped 10)", steady - lo);
+        // 0.6.19: with Dynamics up the synth follows you down for that bar, then comes back
+        auto yd = run (in, 0.8f);
+        const double sd = db (yd, 4.5, 6.0);
+        double lod = 1e9;
+        for (double t = 6.0; t < 7.2; t += 0.25) lod = std::min (lod, db (yd, t, t + 0.25));
+        const double backd = db (yd, 9.0, 10.5);
+        CHECK (sd - lod > 6.0 && std::fabs (backd - sd) < 2.0, "Dynamics 80%%: the softer bar plays softer (%.1f dB down for 12 played) and the riff comes back level (%+.1f dB)", sd - lod, backd - sd);
     }
 }
 
@@ -1663,7 +1672,7 @@ static void testBitrotPedal()
         Engine heel; setup (heel, 5); heel.setParam (P::BitrotClean, 0); heel.setPedal (0.0f);
         Engine sub; setup (sub, 0); sub.setParam (P::BitrotClean, 0);
         sub.setParam (P::BitrotSquare, 0); sub.setParam (P::BitrotOsc, 0);
-        sub.setParam (P::BitrotSub, 0.6f);   // the loudest of the defaults
+        sub.setParam (P::BitrotSub, 0.5f);   // the loudest of the defaults (Square's 50% since 0.6.19)
         const double d = maxDiff (render (heel, in), render (sub, in));
         CHECK (d < 0.02, "Morph, heel: the sub on its own (%.4f)", d);
     }
@@ -2544,25 +2553,55 @@ static void testMyDefaults()
     // square and oscillator off, sub only
     c.setValue (P::BitrotSquare, 0); c.setValue (P::BitrotOsc, 0);
     const auto saved = nlohmann::json::parse (ask (R"({"t":"default","op":"save","module":"bitrot"})"));
-    const int stale = saved.value ("stale", -1);
-    CHECK (saved.value ("ok", false) && stale == c.songCount() - 1, "saving counts the songs still on the old default (%d of %d)", stale, c.songCount());
-    const auto applied = nlohmann::json::parse (ask (R"({"t":"default","op":"apply","module":"bitrot"})"));
+    const int moved = saved.value ("moved", -1), kept = saved.value ("kept", -1);
+    // 0.6.19: every song follows at once, setting by setting (song 2 keeps its own Square)
+    CHECK (saved.value ("ok", false) && moved == c.songCount() && kept == 1, "saving moves every song at once (%d of %d moved, %d kept one of its own)", moved, c.songCount(), kept);
     c.selectSong (1);
-    CHECK (applied.value ("moved", 0) == stale && c.value (P::BitrotSquare) < 0.01f && c.value (P::BitrotOsc) < 0.01f, "Update those: songs on the old default take the new one");
+    CHECK (c.value (P::BitrotSquare) < 0.01f && c.value (P::BitrotOsc) < 0.01f, "another song takes the new default");
     c.selectSong (2);
-    CHECK (std::fabs (c.value (P::BitrotSquare) - 0.9f) < 0.01f, "a song with its own Bitrot keeps it");
+    CHECK (std::fabs (c.value (P::BitrotSquare) - 0.9f) < 0.01f && c.value (P::BitrotOsc) < 0.01f, "a song keeps the setting you changed for it, and the rest follow");
     c.setValue (P::BitrotOsc, 0.7f);
     ask (R"({"t":"default","op":"reset","module":"bitrot"})");
     CHECK (c.value (P::BitrotOsc) < 0.01f && c.edited(), "Reset goes back to your default, as an edit");
     ask (R"({"t":"setlist","op":"revert"})");
     ask (R"({"t":"setlist","op":"add","name":"New one"})");
     c.selectSong (c.songCount() - 1);
-    CHECK (c.value (P::BitrotSquare) < 0.01f && c.value (P::BitrotSub) > 0.5f && (c.value (P::BitrotOn) > 0.5f) == false, "a new song starts with your default, Bitrot still off");
+    CHECK (c.value (P::BitrotSquare) < 0.01f && c.value (P::BitrotSub) > 0.3f && (c.value (P::BitrotOn) > 0.5f) == false, "a new song starts with your default, Bitrot still off");
     (void) wasOn;
     Engine e2; e2.prepare (kSr, 128);
     Controller c2 (e2, dir.string(), (dir / "caps").string());
     c2.load();
     CHECK (std::fabs (c2.myDefault ((int) P::BitrotSquare)) < 0.01f, "your defaults are kept when Keystone starts again");
+    c2.selectSong (0);
+    CHECK (c2.value (P::BitrotOsc) < 0.01f && c2.value (P::BitrotSquare) < 0.01f, "and the songs still have them after a restart (Kevin, 3 Dec)");
+    c2.selectSong (2);
+    CHECK (std::fabs (c2.value (P::BitrotSquare) - 0.9f) < 0.01f, "a song's own setting survives the restart too");
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
+// 0.6.19: Edge and Bitrot's sub moved. Saved songs and your own defaults still on the old
+// values move with them; ones you changed stay
+static void testMigrate0619()
+{
+    std::printf ("0.6.19 settings move\n");
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_mig0619";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    std::filesystem::create_directories (dir);
+    std::ofstream (dir / "setlist.json") << R"({"version":10,"current":0,"songs":[
+        {"name":"Old","values":{"drive.edge.gain":3,"drive.edge.mode":1,"bitrot.sub":0.6,"bitrot.floorHz":1}},
+        {"name":"Mine","values":{"drive.edge.gain":2.5,"drive.edge.mode":2,"bitrot.sub":0.8,"bitrot.floorHz":0}}]})";
+    std::ofstream (dir / "settings.json") << R"({"myDefaults":{"bitrot.sub":0.6,"bitrot.osc":0,"bitrot.floorHz":1}})";
+    Engine e; e.prepare (kSr, 128);
+    Controller c (e, dir.string(), (dir / "caps").string());
+    c.load();
+    c.selectSong (0);
+    CHECK (std::fabs (c.value (P::EdgeGain) - 4) < 0.01f && c.value (P::EdgeMode) < 0.5f && std::fabs (c.value (P::BitrotSub) - 0.35f) < 0.01f
+           && std::lround (c.value (P::BitrotFloorHz)) == 2, "a song on the old defaults moves to Edge 4 LED, sub 35%%, floor 40 Hz");
+    CHECK (std::fabs (c.value (P::BitrotDyn) - 0.8f) < 0.01f, "and gets Dynamics at 80%%");
+    c.selectSong (1);
+    CHECK (std::fabs (c.value (P::EdgeGain) - 2.5f) < 0.01f && std::lround (c.value (P::EdgeMode)) == 2 && std::fabs (c.value (P::BitrotSub) - 0.8f) < 0.01f
+           && std::lround (c.value (P::BitrotFloorHz)) == 0, "a song you'd changed keeps its own");
+    CHECK (std::fabs (c.myDefault ((int) P::BitrotSub) - 0.35f) < 0.01f && c.myDefault ((int) P::BitrotOsc) < 0.01f, "your own Bitrot default moves its sub too and keeps the oscillator off");
     { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
 }
 
@@ -3280,6 +3319,7 @@ int main (int argc, char** argv)
         testSendFiles();
         testBackup();
         testMyDefaults();
+    testMigrate0619();
         testRunaway();
         testBrake();
         testCapture (capture);

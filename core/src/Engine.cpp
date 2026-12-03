@@ -27,11 +27,15 @@
 
 namespace ks
 {
-// Bitrot on at Level 40%: +3 dB over the sound going into it
-static constexpr float kBitStep = 1.41254f;
+// Bitrot on at Level 40%: about as loud as the sound going into it (0.6.19; the synth's own
+// energy lands it level at this step). It was +3 dB, which ran loud notes into the output's
+// ceiling, so the limiter rode the level (Kevin, rehearsal 2 Dec)
+static constexpr float kBitStep = 0.85f;
 // Bitrot's level: how long the first playing after switching on takes to land it, and how
 // slowly it follows your playing after that
 static constexpr float kBitSettleSec = 1.5f, kBitHoldSec = 4.0f;
+// Dynamics at 100%: the synth's level moves this many dB for each dB you play harder
+static constexpr float kBitDynMax = 1.0f;
 struct Engine::Impl
 {
     float sr = 48000;
@@ -91,6 +95,10 @@ struct Engine::Impl
     bool bitSounding = false;
     float bitSettle = 0, bitAvgSlow = 0.0001f;
     float bitPeakIn = 0, bitPeakFall = 0.99999f;   // recent playing level, so a ringing tail isn't learnt
+    // Dynamics (0.6.19): the synth follows how hard you play. An envelope of the clean bass
+    // against its learnt playing level scales the synth note by note, so a
+    // soft note stays soft instead of coming up to the synth's one level
+    float bitEnv = 0, bitEnvAvg = 0, bitEnvAtt = 0, bitEnvRel = 0;
     float bitRefPeak = 0;                          // the same for the make-up, per block
     float bitPedal = 0; bool bitPedalFresh = true;   // Bitrot's pedal job, glided
     float wRev = 0, wCut = 1; bool watchFresh = true, bitHold = false;   // the watch on Bitrot
@@ -225,7 +233,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     d.drone.prepare (s);
     d.drive.prepare (s, d.maxBlock);
     d.bitrot.prepare (s);
-    d.bitAvg = 1.0f - std::exp (-1.0f / (0.3f * (float) s)); d.bitAvgSlow = 1.0f - std::exp (-1.0f / (kBitHoldSec * (float) s)); d.bitSettle = 0; d.bitSounding = false; d.bitPeakIn = 0; d.bitRefPeak = 0; d.bitPeakFall = std::exp (-1.0f / (3.0f * (float) s)); d.bitPowIn = d.bitPowSy = 0; d.bitMatch = 1; d.bitPostPow = 0; d.bitRefS = d.bitOutS = 0; d.bitDryGain = 1; d.bitMake = 1;
+    d.bitAvg = 1.0f - std::exp (-1.0f / (0.3f * (float) s)); d.bitAvgSlow = 1.0f - std::exp (-1.0f / (kBitHoldSec * (float) s)); d.bitSettle = 0; d.bitSounding = false; d.bitPeakIn = 0; d.bitRefPeak = 0; d.bitPeakFall = std::exp (-1.0f / (3.0f * (float) s)); d.bitEnv = d.bitEnvAvg = 0; d.bitEnvAtt = 1.0f - std::exp (-1.0f / (0.005f * (float) s)); d.bitEnvRel = 1.0f - std::exp (-1.0f / (0.12f * (float) s)); d.bitPowIn = d.bitPowSy = 0; d.bitMatch = 1; d.bitPostPow = 0; d.bitRefS = d.bitOutS = 0; d.bitDryGain = 1; d.bitMake = 1;
     d.preamp.prepare (s);
     d.iron.prepare (s);
     d.filter.prepare (s);
@@ -612,7 +620,7 @@ void Engine::process (const float* in, float* out, int numSamples)
             const float keep = Vi (v, P::BitrotPedal) > 0 && watchOn.load() ? 0.0f : V (v, P::BitrotClean);
             d.bitrotClean.set (keep);
             // Level is a gain stage after the drive: at 40% the clean you keep plus the synth
-            // come out +3 dB over the sound going in (2x the power), a standard step up
+            // come out as loud as the sound going in, higher Level steps it up
             d.bitTrim = std::sqrt (std::max (kBitStep * kBitStep - keep * keep, 0.25f)) * V (v, P::BitrotVol) / 0.4f;
         }
         d.preOn.set (Vb (v, P::PreOn) ? 1.0f : 0.0f);
@@ -692,7 +700,7 @@ void Engine::process (const float* in, float* out, int numSamples)
                     }
                 }
                 const bool active = Vb (v, P::BitrotOn) || d.bitrotOn.current() > 1.0e-4f;
-                if (! active) { for (int i = 0; i < n; ++i) d.bitrotOn.next(); d.bitFresh = true; d.bitSettle = 0; d.bitSounding = false; return; }
+                if (! active) { for (int i = 0; i < n; ++i) d.bitrotOn.next(); d.bitFresh = true; d.bitSettle = 0; d.bitSounding = false; d.bitEnv = d.bitEnvAvg = 0; return; }
                 float* sy = d.synthBuf.data();
                 for (int i = 0; i < n; ++i) sy[i] = d.cleanBuf[(size_t) i];   // the whole bass, sub included, so it tracks the fundamental
                 d.bitrot.process (sy, n);
@@ -723,8 +731,16 @@ void Engine::process (const float* in, float* out, int numSamples)
                 const bool settling = d.bitSettle < kBitSettleSec;
                 const float matchRate = settling ? d.bitAvg * 0.25f : d.bitAvgSlow;
                 const bool learn = d.bitSounding && ! d.bitHold;
+                const float dyn = V (v, P::BitrotDyn) * kBitDynMax;
                 for (int i = 0; i < n; ++i)
                 {
+                    // how hard you're playing now against how hard you usually play, from the
+                    // clean bass: after the drive your dynamics are already squashed
+                    const float r = std::fabs (d.cleanBuf[(size_t) i]);
+                    d.bitEnv += (r - d.bitEnv) * (r > d.bitEnv ? d.bitEnvAtt : d.bitEnvRel);
+                    if (learn && (settling || d.bitEnv > d.bitEnvAvg * 0.5f))
+                        d.bitEnvAvg += (d.bitEnv - d.bitEnvAvg) * (settling || d.bitEnvAvg <= 0 ? d.bitAvg : d.bitAvgSlow);
+                    const float dg = dyn > 0 && d.bitEnvAvg > 1.0e-5f ? std::pow (clampf (d.bitEnv / d.bitEnvAvg, 0.02f, 3.0f), dyn) : 1.0f;
                     const float q = sy[i];
                     if (learn)
                     {
@@ -740,7 +756,7 @@ void Engine::process (const float* in, float* out, int numSamples)
                             d.bitMatch += (want - d.bitMatch) * matchRate;
                         }
                     }
-                    sy[i] = q * d.bitMatch * d.bitTrim;
+                    sy[i] = q * d.bitMatch * d.bitTrim * dg;
                 }
                 if (d.bitSounding) d.bitSettle += (float) n / d.sr;
                 // the pedal's sweep goes after the level match, so the match can't undo it

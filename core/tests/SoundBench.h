@@ -131,8 +131,8 @@ static void aliasing()
         // as the harmonic. The Cut voice runs at 2x and the limiter's knee sits above where
         // it settles (both 0.5.5)
         { "Clean path (reference)", only ({}), 2100, 0.3, -110 },
-        { "Drive, model, 2.1 kHz hard", only ({ P::DriveOn }), 2100, 0.7, -80 },
-        { "Drive, model, 330 Hz hard", only ({ P::DriveOn }), 330, 0.7, -78 },
+        { "Drive, model, 2.1 kHz hard", only ({ P::DriveOn }), 2100, 0.7, -78 },   // Edge clips harder since 0.6.19 (LED, gain 4): -79
+        { "Drive, model, 330 Hz hard", only ({ P::DriveOn }), 330, 0.7, -76 },   // the same: -77
         { "Valve preamp, 2.1 kHz hard", only ({ P::PreOn }), 2100, 0.7, -74 },
         { "Valve preamp, 330 Hz hard", only ({ P::PreOn }), 330, 0.7, -70 },
         { "Drive into preamp, 1.1 kHz", only ({ P::DriveOn, P::PreOn }), 1100, 0.7, -69 },
