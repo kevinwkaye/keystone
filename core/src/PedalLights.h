@@ -6,11 +6,11 @@
 //
 //   0 left eye, 1 right eye, 2 Phone, 3 Watch, 4 Projector, 5 Audio,
 //   6 meter 7, 7 footswitch D, 8 meter 6, 9 meter 5, 10 footswitch C, 11 meter 4,
-//   12 meter 3, 13 meter 2, 14 meter 1, 15 footswitch B, 16 hidden spacer (always off),
-//   17 footswitch A, 18 and 19 spares coiled underneath (always off)
+//   12 meter 3, 13 footswitch B, 14 meter 2, 15 meter 1, 16 footswitch A,
+//   17 to 19 spares coiled underneath (always off)
 //
-// Meter 1 is the left of the seven. The spacer bridges A and B, which are further apart
-// than one length of the strand's wire.
+// Meter 1 is the left of the seven. Since housing v1.2 (0.6.18) the meter is 20 mm a light
+// and B sits between meter 3 and meter 2, so no hidden spacer is needed between A and B.
 //
 // What they show:
 //   Phone      on while a phone is connected
@@ -45,9 +45,10 @@ using Frame = std::array<Rgb, kPixels>;
 // where each light sits on the strand
 namespace at
 {
-    constexpr int leftEye = 0, rightEye = 1, phone = 2, watch = 3, projector = 4, audio = 5, spacer = 16;
-    constexpr int meter[7] = { 14, 13, 12, 11, 9, 8, 6 };   // meter 1 (left) to meter 7
-    constexpr int foot[4] = { 17, 15, 10, 7 };              // A, B, C, D
+    constexpr int leftEye = 0, rightEye = 1, phone = 2, watch = 3, projector = 4, audio = 5;
+    constexpr int meter[7] = { 15, 14, 12, 11, 9, 8, 6 };   // meter 1 (left) to meter 7
+    constexpr int foot[4] = { 16, 13, 10, 7 };              // A, B, C, D
+    constexpr int spares[3] = { 17, 18, 19 };
 }
 
 constexpr Rgb kStatus  { 0, 200, 120 };
@@ -173,7 +174,7 @@ inline Frame frame (const Input& in)
         }
         put (at::foot[3], kWhite, in.drone ? 1.0f : kFaint);
     }
-    // the spacer and the two spares stay dark
+    // the three spares stay dark
     return f;
 }
 } // namespace ks::lights

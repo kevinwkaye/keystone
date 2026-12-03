@@ -28,17 +28,16 @@ Speckle's Hold freezes the last beat you played and keeps the grains on that sli
 
 ### Where they sit, and the wire's order
 
-Lid coordinates in mm, x from the left, d from the front edge:
+Housing v1.2 (3 Dec 2026). The dots are about 11.5 mm across (18 mm over the wire collars, 9 mm tall), so each sits in a keyed cup 18.6 mm across under the lid. Lid coordinates in mm, x from the left, d from the front edge (on plan; along the sloping lid surface multiply d by 1.024):
 
 | Group | Positions |
 |---|---|
-| Hev's eyes | (124.5, 103) and (135.5, 103), 7 mm holes |
-| Status | x 158: Phone d 100, Watch d 88, Projector d 76, Audio d 64 |
-| Meter | d 28, x 94 to 166 every 12 mm (meter 1 is the left) |
-| Footswitches | d 9, x 26.5, 79.5, 132.5 and 185.5, above the Chocolate Plus's A to D |
-| Hidden spacer | (53, 12), under the plate, always off |
+| Hev's eyes | (110, 104) and (130, 104), 7 mm holes, wires front and back |
+| Status | x 156: Phone d 119.5, Watch d 100, Projector d 80.5, Audio d 61, wires sideways |
+| Meter | d 37, x 50 to 170 every 20 mm (meter 1 is the left), wires front and back |
+| Footswitches | d 13, x 26.5, 79.5, 132.5 and 185.5, above the Chocolate Plus's A to D, wires sideways |
 
-The strand runs: Trinkey, left eye, right eye, Phone, Watch, Projector, Audio, meter 7, D, meter 6, meter 5, C, meter 4, meter 3, meter 2, meter 1, B, spacer, A. The last two dots stay coiled underneath as spares. The Chocolate Plus's switches are 53 mm apart, a little more than the 51 mm of wire between dots, so a dot that never lights bridges A and B.
+The strand runs: Trinkey, left eye, right eye, Phone, Watch, Projector, Audio, meter 7, D, meter 6, meter 5, C, meter 4, meter 3, B, meter 2, meter 1, A. The last three dots stay coiled underneath as spares. Every link is well inside the 51 mm of wire between dots, so there's no hidden spacer any more; fold the spare wire flat beside each dot.
 
 ### Setting up the Pixel Trinkey (once)
 

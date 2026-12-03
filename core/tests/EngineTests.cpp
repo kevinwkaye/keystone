@@ -3046,7 +3046,7 @@ static void testHevEyes()
 }
 
 // Every light on the top plate: the wire order, status lights, the meter, the footswitch
-// lights (including an effect left on in another bank) and the spacer staying dark.
+// lights (including an effect left on in another bank) and the spares staying dark.
 static void testPedalLights()
 {
     std::printf ("\nPedal lights\n");
@@ -3137,7 +3137,17 @@ static void testPedalLights()
         CHECK (kf[at::foot[0]] == ks::eyes::scale (k.eyes.kal, kElsewhere) && kf[at::foot[3]] == kf[at::foot[0]],
                "Kaleidoscope: every footswitch light in the pedal's colour, Keystone's banks left out");
     }
-    for (int i : { at::spacer, 18, 19 }) CHECK (f[(size_t) i] == Rgb {}, "light %d (the spacer or a spare) always dark", i);
+    for (int i : at::spares) CHECK (f[(size_t) i] == Rgb {}, "light %d (a spare) always dark", i);
+    {
+        bool seen[ks::lights::kPixels] = {};
+        int dupes = 0;
+        for (int i : { at::leftEye, at::rightEye, at::phone, at::watch, at::projector, at::audio }) dupes += seen[i] ? 1 : 0, seen[i] = true;
+        for (int i : at::meter) dupes += seen[i] ? 1 : 0, seen[i] = true;
+        for (int i : at::foot) dupes += seen[i] ? 1 : 0, seen[i] = true;
+        for (int i : at::spares) dupes += seen[i] ? 1 : 0, seen[i] = true;
+        int all = 0; for (bool b : seen) all += b ? 1 : 0;
+        CHECK (dupes == 0 && all == ks::lights::kPixels, "every dot on the strand has exactly one job (%d doubled, %d of 20 placed)", dupes, all);
+    }
     in = Input {};
     f = frame (in);
     CHECK (f[at::audio].g < 255 && f[at::audio].g > 0, "overall brightness applies to every light (%d of 255)", f[at::audio].g);
