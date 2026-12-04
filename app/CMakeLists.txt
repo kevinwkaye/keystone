@@ -7,7 +7,10 @@ else()
     FetchContent_Declare(JUCE
         GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
         GIT_TAG 8.0.4
-        GIT_SHALLOW TRUE)
+        GIT_SHALLOW TRUE
+        # Keystone's fix for a crash after a hosted VST3 pedal goes (see the script)
+        PATCH_COMMAND ${CMAKE_COMMAND} -P ${PROJECT_SOURCE_DIR}/cmake/juce-vst3-runloop.cmake
+        UPDATE_DISCONNECTED TRUE)
     FetchContent_MakeAvailable(JUCE)
 endif()
 
