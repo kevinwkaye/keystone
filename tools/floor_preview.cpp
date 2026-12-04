@@ -116,6 +116,8 @@ int main (int argc, char** argv)
     ok &= pedal ("divebomb", false, "kaleidoscope-divebomb-treadle");
     ok &= pedal ("divebomb", true, "kaleidoscope-divebomb-stomp");
     ok &= pedal ("prismpatch", false, "kaleidoscope-prism-patch");
+    v.kalExp = "TIME";   // Prism Patch's Expression Target, read from the plugin on the Pi
+    ok &= save ("kaleidoscope-prism-patch", v);
     v.kalName = v.kalFrom = ""; v.kalColour = 0xC8C8C8;
     ok &= save ("kaleidoscope-picking", v);
     return ok ? 0 : 1;

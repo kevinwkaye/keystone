@@ -1107,15 +1107,19 @@ private:
                 v.kalName = kalInfo->name; v.kalFrom = kalInfo->from;
                 // what the switches and the pedal do; a pedal whose switches change with one of its
                 // controls (Divebomb's Section) is read once a second (0.6.21)
-                if (*kalInfo->altParam != 0 && rack && now - kalAltCheckedAt > 1.0)
+                if (rack && now - kalAltCheckedAt > 1.0)
                 {
                     kalAltCheckedAt = now;
-                    kalAlt = String (rack->paramText (kalInfo->altParam)).equalsIgnoreCase (kalInfo->altValue);
+                    if (*kalInfo->altParam != 0) kalAlt = String (rack->paramText (kalInfo->altParam)).equalsIgnoreCase (kalInfo->altValue);
+                    // the pedal's own Expression Target, as set on the phone
+                    String target (rack->paramText ("Expression Target"));
+                    if (target.isEmpty()) target = String (rack->paramText ("Expression target"));
+                    kalExpLive = target.startsWithIgnoreCase ("Auto") ? String() : target.toUpperCase();
                 }
                 const bool alt = *kalInfo->altParam != 0 && kalAlt;
                 const auto& sw = alt ? kalInfo->altSw : kalInfo->sw;
                 for (size_t i = 0; i < 4; ++i) { v.kalTap[i] = sw[i].label; v.kalHold[i] = sw[i].holdShort; }
-                v.kalExp = alt ? kalInfo->altExp : kalInfo->exp;
+                v.kalExp = kalExpLive.isNotEmpty() ? kalExpLive.toStdString() : std::string (alt ? kalInfo->altExp : kalInfo->exp);
                 v.kalCombo = kalInfo->comboShort;
             }
             else if (! controller->kalLoaded().empty()) v.kalName = controller->kalLoaded();
@@ -1270,6 +1274,7 @@ private:
     float inputHoldDb = -100, onsetStrength = 0, sleepLevel = 0;
     bool wipePart = false, kalAlt = false;
     std::string kalLoggedId;
+    String kalExpLive;
     std::atomic<bool> kalExpLogged { false }, kalFsLogged { false };
     SystemHealth sys;
     std::unique_ptr<Projector> projector;

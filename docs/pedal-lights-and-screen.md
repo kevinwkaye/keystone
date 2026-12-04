@@ -56,7 +56,8 @@ Six screens, each with one big thing to read from standing height:
 - **Song mode**: the part (big), the song above it, NEXT and what's coming below, the setlist place and tempo along the top. A song without parts shows its name big. The first entry of a song with parts says START.
 - **Stomp mode**: the bank you're on on the left (name, the Drive capture and four big A to D blocks), the other two banks on the right, their blocks filling with the bank's colour when an effect is on there. In Glow, A says HOLD while Speckle's Hold is on.
 - **Tuner**: the note, huge, and the cents beside it, amber, or green within 2 cents. MUTED in the corner when the tuner mutes the output.
-- **Kuddle** and **Kaleidoscope**: the preset's name, or the loaded pedal's name in its colour with the pedal it recreates below (PICK A PEDAL while you choose)
+- **Kaleidoscope** (0.6.21): the loaded pedal's name in its colour, then four tiles, A to D: each switch's tap job big and its hold job on the strip along the bottom. Underneath, PEDAL and the pedal's own Expression Target, and A+B's job. Divebomb's tiles follow its Section (Treadle or Stomp). Picking a pedal: PICK A PEDAL.
+- **Kuddle** and **Kaleidoscope** (older): the preset's name, or the loaded pedal's name in its colour with the pedal it recreates below (PICK A PEDAL while you choose)
 - **Alert**: two red cards (amber for warnings) for five seconds over whatever's on screen: WATCH LOST, AUDIO LOST, AUDIO DROPOUT, PI HOT
 
 Long names shrink to fit, then cut off with an ellipsis.
