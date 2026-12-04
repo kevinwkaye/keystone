@@ -28,6 +28,8 @@
  #include <linux/gpio.h>
  #include <linux/spi/spidev.h>
  #include <sys/ioctl.h>
+ #include <sys/resource.h>
+ #include <sys/syscall.h>
  #include <unistd.h>
 #endif
 
@@ -99,6 +101,10 @@ private:
 
     void run()
     {
+#if defined(__linux__)
+        // the screen can wait a moment, the sound can't (0.6.21)
+        setpriority (PRIO_PROCESS, (id_t) syscall (SYS_gettid), 10);
+#endif
         ks::floor::Renderer renderer;
         ks::floor::Picture pic;
         std::vector<uint8_t> now, before;

@@ -32,6 +32,7 @@ public:
     std::string loadedId() const { return wantedId; }
     std::string paramsJson();                     // the controls of the pedal loaded, as a JSON array
     void setParam (int index, float value01);
+    std::string paramText (const std::string& name);   // a control of the pedal loaded, as it reads (message thread)
     void setMode (bool kaleidoscopeOn);           // up: the footswitches and expression go to the pedal
     void shutdown();                              // saves the pedal's settings and lets it go
 

@@ -125,7 +125,7 @@ if(KEYSTONE_BUILD_TESTS)
     # the floor screen as PNGs, to check against the designs
     add_executable(floor_preview tools/floor_preview.cpp)
     target_link_libraries(floor_preview PRIVATE keystone_floor)
-    target_include_directories(floor_preview PRIVATE core/third_party)
+    target_include_directories(floor_preview PRIVATE core/third_party core/include)
     target_link_libraries(keystone_tests PRIVATE keystone_core)
     target_include_directories(keystone_tests PRIVATE core/src)
     # Speckle in Keystone against the plugin as Kaleidoscope hosts it

@@ -73,6 +73,7 @@ const ModuleInfo* moduleTable (int& count)
         { "tempo", "Tempo", "Control", "Saved per song, tap on Play" },
         { "recorder", "Recorder", "Control", "Rehearsal takes, room from the phone" },
         { "footswitches", "Footswitches", "Control", "Tap and hold jobs" },
+        { "lights", "Pedal lights", "Control", "Note ripple, input meter, sleep" },
         { "output", "Output", "Control", "Level, limiter, amp or PA" },
         // Kuddle, the home rig, in playing order
         { "k.input", "Input", "Kuddle", "Gain and gate" },

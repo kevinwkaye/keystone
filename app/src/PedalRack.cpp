@@ -328,6 +328,15 @@ void PedalRack::shutdown()
     wantedId.clear();
 }
 
+std::string PedalRack::paramText (const std::string& name)
+{
+    auto* s = latest();
+    if (s == nullptr) return {};
+    for (auto* p : s->shown)
+        if (p->getName (64).trim() == String (name)) return p->getText (p->getValue(), 24).toStdString();
+    return {};
+}
+
 std::string PedalRack::paramsJson()
 {
     auto* s = latest();

@@ -1,5 +1,11 @@
 #include "AudioHost.h"
 
+#if JUCE_LINUX
+ #include <pthread.h>
+ #include <sched.h>
+ #include <unistd.h>
+#endif
+
 using namespace juce;
 
 AudioHost::AudioHost (ks::Engine& e, Keeper& k, PedalRack* pedals) : engine (e), keeper (k), rack (pedals)
@@ -211,7 +217,7 @@ void AudioHost::audioDeviceAboutToStart (AudioIODevice* dev)
 
 int AudioHost::dropouts() const
 {
-    int n = lateCallbacks.load();
+    int n = badlyLateCallbacks.load();
     if (auto* dev = const_cast<AudioDeviceManager&> (deviceManager).getCurrentAudioDevice())
         n += std::max (0, dev->getXRunCount());
     return n;
@@ -234,6 +240,32 @@ void AudioHost::audioDeviceIOCallbackWithContext (const float* const* in, int nu
 {
     const double startMs = Time::getMillisecondCounterHiRes();
     const ScopedNoDenormals noDenormals;   // Kaleidoscope's pedals and anything else on this thread
+    // the Pi (0.6.21): JUCE runs ALSA's thread at an ordinary priority, so the screen, the
+    // lights, the projector or a plugin's own threads could push a block late. The first
+    // callback on a new audio thread makes it real-time (FIFO 80) and gives it the last core,
+    // which Keystone keeps clear (Main.cpp). Once per thread; the result is logged later.
+#if JUCE_LINUX
+    {
+        const auto self = pthread_self();
+        if (! rtThreadSet || ! pthread_equal (self, rtThread))
+        {
+            rtThread = self; rtThreadSet = true;
+            sched_param sp {};
+            sp.sched_priority = 80;
+            const bool fifo = pthread_setschedparam (self, SCHED_FIFO, &sp) == 0;
+            bool pinned = false;
+            const int cpus = (int) sysconf (_SC_NPROCESSORS_ONLN);
+            if (cpus >= 4)
+            {
+                cpu_set_t set;
+                CPU_ZERO (&set);
+                CPU_SET (cpus - 1, &set);
+                pinned = pthread_setaffinity_np (self, sizeof set, &set) == 0;
+            }
+            rtState.store (fifo ? (pinned ? 1 : 2) : 3);
+        }
+    }
+#endif
     callbacks.fetch_add (1, std::memory_order_relaxed);
     if ((size_t) n > monoIn.size())
     {
@@ -288,7 +320,12 @@ void AudioHost::audioDeviceIOCallbackWithContext (const float* const* in, int nu
     keeper.pushOutput (monoOut.data(), monoOut.data(), n);
     chosenChannel.store (use);
     // a callback that took longer than its own buffer is a dropout in the making
-    if (Time::getMillisecondCounterHiRes() - startMs > callbackBudgetMs) lateCallbacks.fetch_add (1);
+    // Over two buffers is a block the interface can't have covered: ALSA keeps four periods, so a
+    // block a little late is absorbed and heard as nothing. Only those count as dropouts (0.6.21);
+    // plain late blocks still steer the Auto buffer and the log.
+    const double took = Time::getMillisecondCounterHiRes() - startMs;
+    if (took > callbackBudgetMs) lateCallbacks.fetch_add (1);
+    if (took > 2.0 * callbackBudgetMs) badlyLateCallbacks.fetch_add (1);
 }
 
 juce::String AudioHost::settingNow() const
@@ -409,6 +446,13 @@ void AudioHost::timerCallback()
     }
     auto* dev = deviceManager.getCurrentAudioDevice();
     wasOpen = dev != nullptr;
+    if (const int rt = rtState.load(); rt != 0 && rt != rtLogged)
+    {
+        rtLogged = rt;
+        Logger::writeToLog (rt == 1 ? "Audio thread: real-time, on a core of its own"
+                          : rt == 2 ? "Audio thread: real-time (no core of its own)"
+                                    : "Audio thread: couldn't be made real-time, running at an ordinary priority");
+    }
     // watchdog: the device says it's running but no audio has come through for 6 s (two
     // checks in a row): the driver has hung, so open it again
     {
@@ -444,7 +488,8 @@ void AudioHost::timerCallback()
         lastXrun += xr;
         if (late + xr > 0)
             Logger::writeToLog ("Audio: in the last 30 s, " + String (xr) + " dropouts reported by the interface, "
-                                + String (late) + " blocks where Keystone ran late (buffer " + String (openedBuffer) + " samples)");
+                                + String (late) + " blocks where Keystone ran late (buffer " + String (openedBuffer) + " samples, "
+                                + String (badlyLateCallbacks.load()) + " over two buffers so far)");
         const int choice = (int) std::lround (engine.getParam (ks::P::OutBuffer));
         const int step = std::clamp ((int) std::lround (engine.getParam (ks::P::OutBufferStep)), 0, 3);
         // only when Keystone itself ran late: dropouts the interface reports come from its

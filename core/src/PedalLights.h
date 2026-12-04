@@ -94,7 +94,50 @@ struct Input
     bool tapping = false;             // tap tempo armed
     double lastTap = -10;             // the last tap, same clock as now
     float combo = -1;                 // a two-switch hold on its way, 0..1; -1 none
+    // 0.6.21
+    bool inputMeter = true;           // Stomp: the meter shows your input level when it has nothing else to show
+    float inputDb = -100;             // the input's peak, held and falling
+    bool ripple = true;               // each note sends a pulse along the footswitch lights
+    double lastOnset = -10;           // the last note start, same clock as now
+    float onsetStrength = 0;          // how hard, 0..1
+    double wipeAt = -10;              // Song mode: a new song (green) or part (purple) wipes across
+    bool wipePart = false;
+    float sleep = 0;                  // 0 awake, 1 asleep: everything breathes, dim
+    double goodbyeAt = -1;            // shutting down: the rainbow runs right to left and fades
 };
+
+// where each dot sits across the lid, x in mm from the left (housing v1.2); the spares -1
+constexpr float kX[kPixels] = { 110, 130, 156, 156, 156, 156, 170, 185.5f, 150, 130, 132.5f, 110, 90, 79.5f, 70, 50, 26.5f, -1, -1, -1 };
+constexpr float kLeft = 26.5f, kRight = 185.5f;
+
+// round the rainbow, h 0..1
+inline Rgb rainbow (float h)
+{
+    h = h - std::floor (h);
+    const float r = std::clamp (std::abs (h * 6.0f - 3.0f) - 1.0f, 0.0f, 1.0f);
+    const float g = std::clamp (2.0f - std::abs (h * 6.0f - 2.0f), 0.0f, 1.0f);
+    const float b = std::clamp (2.0f - std::abs (h * 6.0f - 4.0f), 0.0f, 1.0f);
+    return { (uint8_t) (r * 255), (uint8_t) (g * 255), (uint8_t) (b * 255) };
+}
+
+// The goodbye: the start-up wave played backwards, right to left, fading out (about 1.6 s)
+constexpr double kGoodbyeFor = 1.6;
+inline Frame goodbye (double t, float brightness)
+{
+    Frame f {};
+    const float span = kRight - kLeft, width = 40.0f;
+    const float head = kRight + width - (float) (t / 1.1) * (span + 2 * width);
+    const float fade = (float) std::clamp (1.0 - (t - 0.9) / 0.7, 0.0, 1.0);
+    for (int i = 0; i < kPixels; ++i)
+    {
+        if (kX[i] < 0) continue;
+        const float d = std::abs (kX[i] - head) / width;
+        const float band = d < 1 ? (1 - d) * (1 - d) : 0;
+        const float level = (0.04f + 0.96f * band) * fade;
+        f[(size_t) i] = eyes::scale (rainbow ((kX[i] - kLeft) / span * 0.82f + (float) t * 0.35f), level * brightness);
+    }
+    return f;
+}
 
 inline Frame frame (const Input& in)
 {
@@ -166,6 +209,13 @@ inline Frame frame (const Input& in)
                 for (int i = 0; i < 7; ++i) if (i < lit) put (at::meter[i], eyes::kSongGreen, 0.8f);
             }
         }
+        else if (in.inputMeter)
+        {
+            // your input: green up to five, amber at six, red at seven (the last 1.5 dB)
+            static const float steps[7] = { -42, -30, -21, -14, -8, -4, -1.5f };
+            for (int i = 0; i < 7; ++i)
+                if (in.inputDb >= steps[i]) put (at::meter[i], i < 5 ? kOk : i == 5 ? kBusy : kBad, 0.55f);
+        }
     }
 
     // footswitches
@@ -229,6 +279,50 @@ inline Frame frame (const Input& in)
         if (held == eyes::kHeldSpeckle) put (at::foot[1], kHold, 1.0f);
         if (held == eyes::kHeldBrake || held == eyes::kHeldRunaway || held == eyes::kHeldWatch) put (at::foot[2], kHold, 1.0f);
     }
+    // the note ripple: a soft white pulse runs A to D on each note, brighter the harder you dig in
+    auto add = [&] (int i, Rgb c, float level)
+    {
+        const Rgb a = f[(size_t) i], b = scale (c, level * k);
+        f[(size_t) i] = { (uint8_t) std::min (255, a.r + b.r), (uint8_t) std::min (255, a.g + b.g), (uint8_t) std::min (255, a.b + b.b) };
+    };
+    if (in.ripple && ! tuner && in.lastOnset > 0)
+    {
+        const double t = in.eyes.now - in.lastOnset;
+        if (t >= 0 && t < 0.5)
+            for (int sw = 0; sw < 4; ++sw)
+            {
+                const double d = (t - sw * 0.06) / 0.05;
+                add (at::foot[sw], kWhite, 0.45f * std::clamp (in.onsetStrength, 0.2f, 1.0f) * (float) std::exp (-d * d));
+            }
+    }
+    // Song mode's wipe: a step to a new song or part sweeps across the footswitches and meter
+    if (in.wipeAt > 0)
+    {
+        const double t = in.eyes.now - in.wipeAt;
+        if (t >= 0 && t < 0.6)
+        {
+            const float head = kLeft - 30 + (float) (t / 0.45) * (kRight - kLeft + 60);
+            const Rgb c = in.wipePart ? eyes::kSongPurple : eyes::kSongGreen;
+            for (int i = 6; i <= 16; ++i)
+            {
+                const float d = std::abs (kX[i] - head) / 30.0f;
+                if (d < 1) add (i, c, (1 - d) * (1 - d));
+            }
+        }
+    }
+    // asleep: everything dims to a slow breath, Hev's eyes a little more. A red Audio light stays.
+    if (in.sleep > 0)
+    {
+        const float breath = 0.12f + 0.10f * (0.5f + 0.5f * (float) std::cos (in.eyes.now * 2.0 * 3.14159265 / 5.0));
+        for (int i = 0; i < kPixels; ++i)
+        {
+            if (i == at::audio && in.audio >= 2) continue;
+            const float to = i <= at::rightEye ? breath * 0.6f : breath;
+            const float g = 1.0f - in.sleep * (1.0f - to);
+            f[(size_t) i] = scale (f[(size_t) i], g);
+        }
+    }
+    if (in.goodbyeAt >= 0) return goodbye (std::max (0.0, in.eyes.now - in.goodbyeAt), k);
     // the three spares stay dark
     return f;
 }

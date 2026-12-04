@@ -3292,6 +3292,62 @@ static void testPedalLights()
     in = Input {};
     f = frame (in);
     CHECK (f[at::audio].g < 255 && f[at::audio].g > 0, "overall brightness applies to every light (%d of 255)", f[at::audio].g);
+
+    // 0.6.21: the input meter, the note ripple, Song mode's wipe, sleep and the goodbye
+    {
+        Input q;
+        q.eyes.brightness = 1.0f;
+        q.eyes.now = 50.0;
+        auto g = frame (q);
+        for (int i = 0; i < 7; ++i) CHECK (g[(size_t) at::meter[i]] == Rgb {}, "input meter: silence leaves meter light %d dark", i + 1);
+        q.inputDb = -10;
+        g = frame (q);
+        CHECK (g[(size_t) at::meter[3]] != Rgb {} && g[(size_t) at::meter[4]] == Rgb {}, "input meter at -10 dB: four lights");
+        q.inputDb = 0;
+        g = frame (q);
+        CHECK (g[(size_t) at::meter[6]] == ks::eyes::scale (kBad, 0.55f), "input meter at 0 dB: the top light red");
+        q.inputMeter = false;
+        g = frame (q);
+        CHECK (g[(size_t) at::meter[6]] == Rgb {}, "input meter switched off: dark");
+        q.inputMeter = true; q.inputDb = -100;
+
+        const auto quietA = frame (q)[(size_t) at::foot[0]];
+        q.lastOnset = q.eyes.now - 0.01; q.onsetStrength = 1.0f;
+        g = frame (q);
+        CHECK (g[(size_t) at::foot[0]].r > quietA.r + 40, "note ripple: A brightens just after a note");
+        q.eyes.now += 0.17;
+        g = frame (q);
+        CHECK (g[(size_t) at::foot[3]].r > frame (Input {})[(size_t) at::foot[3]].r, "note ripple: it reaches D a moment later");
+        q.ripple = false;
+        CHECK (frame (q)[(size_t) at::foot[3]] == ks::eyes::scale (kWhite, kFaint), "note ripple switched off: D as it was");
+        q.ripple = true; q.lastOnset = -10;
+
+        q.wipeAt = q.eyes.now - 0.2; q.wipePart = true;
+        g = frame (q);
+        bool purple = false;
+        for (int i : { 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }) purple = purple || g[(size_t) i].b > 60;
+        CHECK (purple, "a new part: a purple wipe crosses the lights");
+        q.wipeAt = -10;
+
+        const auto awakeEye = frame (q)[(size_t) at::leftEye];
+        q.sleep = 1.0f;
+        g = frame (q);
+        CHECK (g[(size_t) at::leftEye].r < awakeEye.r / 3, "asleep: Hev's eyes dim right down");
+        CHECK (g[(size_t) at::audio].g > 0 && g[(size_t) at::audio].g < kOk.g / 3, "asleep: the Audio light breathes dim too");
+        q.audio = 2;
+        CHECK (frame (q)[(size_t) at::audio] == kBad, "asleep: a red Audio light stays bright");
+        q.audio = 0; q.sleep = 0;
+
+        q.goodbyeAt = q.eyes.now - 0.3;
+        g = frame (q);
+        CHECK (g[(size_t) at::foot[3]].r + g[(size_t) at::foot[3]].g + g[(size_t) at::foot[3]].b > g[(size_t) at::foot[0]].r + g[(size_t) at::foot[0]].g + g[(size_t) at::foot[0]].b,
+               "goodbye: the sweep starts on the right");
+        q.goodbyeAt = q.eyes.now - kGoodbyeFor - 0.05;
+        g = frame (q);
+        bool dark = true;
+        for (const auto& c : g) dark = dark && c == Rgb {};
+        CHECK (dark, "goodbye: every light dark at the end");
+    }
 }
 
 // The controller's side of the floor screen: which effects are on in each bank, the drone,

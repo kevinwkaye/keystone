@@ -65,6 +65,33 @@ static void raiseProcessPriority()
 }
 static void midiSink (const MidiMessage& m);
 
+#if JUCE_LINUX
+ #include <sched.h>
+ #include <sys/mman.h>
+#endif
+
+// The Pi (0.6.21): Keystone's memory locked so nothing it needs mid-song can be paged out, and
+// every thread it starts kept off the last core, which the audio thread has to itself
+// (AudioHost makes that thread real-time and moves it there). The projector's player was
+// already kept off that core.
+static void reserveAudioCore()
+{
+#if JUCE_LINUX
+    const bool locked = mlockall (MCL_CURRENT | MCL_FUTURE) == 0;
+    const int cpus = SystemStats::getNumCpus();
+    bool moved = false;
+    if (cpus >= 4)
+    {
+        cpu_set_t set;
+        CPU_ZERO (&set);
+        for (int c = 0; c < cpus - 1; ++c) CPU_SET (c, &set);
+        moved = sched_setaffinity (0, sizeof set, &set) == 0;
+    }
+    Logger::writeToLog (String ("Audio core: memory ") + (locked ? "locked" : "not locked")
+                        + (moved ? ", core " + String (cpus - 1) + " kept for the audio" : ", no core kept for the audio"));
+#endif
+}
+
 // Gig watchdog: start Keystone again in a few seconds and end this one. At most three times
 // in ten minutes, so a fault that comes straight back doesn't go round for ever. On the Pi,
 // systemd starts it again, so it only needs to end.
@@ -245,6 +272,7 @@ public:
                             + ", AVX2 " + (SystemStats::hasAVX2() ? "yes" : "no") + ", FMA " + (SystemStats::hasFMA3() ? "yes" : "no")
                             + ". Keystone " + build + ".");
         raiseProcessPriority();
+        reserveAudioCore();
         SystemStats::setApplicationCrashHandler (crashHandler);
         std::set_terminate ([] { Logger::writeToLog ("TERMINATE: an unhandled error stopped Keystone. Stack:\n" + SystemStats::getStackBacktrace()); relaunchAndExit ("an unhandled error"); });
         if (commandLine.contains ("--restarted")) Logger::writeToLog ("Started again by the watchdog");
@@ -316,9 +344,11 @@ public:
             controller->onPower = [this] (const std::string& what)
             {
                 Logger::writeToLog (what == "reboot" ? "Power: restarting the Pi" : "Power: shutting the Pi down");
-                // a moment for the toast to reach the phone before the network goes
+                // the lights say goodbye (0.6.22), which also gives the toast time to reach the
+                // phone before the network goes
+                goodbyeAt = Time::getMillisecondCounterHiRes() * 0.001;
                 const String w (what);
-                Timer::callAfterDelay (600, [this, w] { askPower (w); });
+                Timer::callAfterDelay ((int) (ks::lights::kGoodbyeFor * 1000) + 100, [this, w] { askPower (w); });
             };
        #endif
         controller->onBufferFind = [this] (bool start)
@@ -497,6 +527,15 @@ public:
             else if (m.isNoteOn()) rack->pushMidi (MidiMessage::noteOn (fwdCh, cc - 128, (uint8) val));
             else rack->pushMidi (MidiMessage::noteOff (fwdCh, cc - 128));
             if (cc == pedals.expCC && cc < 128) lastExpRaw.store (val);   // calibration still sees it
+            // the first footswitch and pedal message each pedal gets goes in the log (0.6.21), so a
+            // report shows what the pedal is being sent
+            const bool isExp = cc == pedals.expCC && cc < 128;
+            if (! (isExp ? kalExpLogged : kalFsLogged).exchange (true))
+                MessageManager::callAsync ([isExp, fwdCh, cc, val]
+                {
+                    Logger::writeToLog (String ("Kaleidoscope: first ") + (isExp ? "expression" : "footswitch") + " message handed to the pedal: channel "
+                                        + String (fwdCh) + ", " + (cc < 128 ? "CC " + String (cc) : "note " + String (cc - 128)) + ", value " + String (val));
+                });
             return;
         }
         // Expression, after heel and toe calibration: the job of the bank in use (dirt, wah or
@@ -921,7 +960,16 @@ private:
     {
         const auto m = engine.meters();
         const int cur = controller->currentSong();
-        if (cur != lastSong) { lastSong = cur; partStartedAt = now; }   // the phrase counter starts with the part
+        if (cur != lastSong)
+        {
+            // the phrase counter starts with the part; in Song mode the lights wipe across (0.6.21)
+            if (lastSong >= 0 && controller->footMode() == 1 && controller->rig() == 0 && ! controller->kaleidoscope())
+            {
+                wipeAt = now;
+                wipePart = controller->isPart (cur);
+            }
+            lastSong = cur; partStartedAt = now; lastActive = now;
+        }
 
         // the watch going
         const bool watchOn = controller->watchConnected();
@@ -932,6 +980,21 @@ private:
         // ---- lights ----
         ks::lights::Input in;
         const bool kal = controller->kaleidoscope();
+        if (controller->kalLoaded() != kalLoggedId && rack && rack->running() && rack->loadedId() == controller->kalLoaded())
+        {
+            // a pedal loaded: how it's set, for reports (0.6.21)
+            kalLoggedId = controller->kalLoaded();
+            kalExpLogged = false; kalFsLogged = false;
+            String line;
+            for (const char* n : { "Section", "Model", "Setting", "Treadle", "Expression moves", "Bypass", "Input", "Low Anchor", "Level" })
+            {
+                const auto t = rack->paramText (n);
+                if (! t.empty()) line << n << " " << String (t) << ", ";
+            }
+            Logger::writeToLog ("Kaleidoscope: " + String (kalLoggedId) + " loaded. " + line + "footswitch channel " + String (pedals.fsChannel[0])
+                                + ", pedal channel " + String (pedals.expChannel) + " CC " + String (pedals.expCC));
+        }
+        else if (controller->kalLoaded().empty()) kalLoggedId.clear();
         const auto* kalInfo = kal ? ks::findPedal (controller->kalLoaded()) : nullptr;
         const uint32_t kalColour = kalInfo != nullptr ? (uint32_t) std::strtoul (kalInfo->colour + 1, nullptr, 16) : 0xC8C8C8;
         in.eyes.rig = kal ? 2 : controller->rig();
@@ -972,6 +1035,35 @@ private:
         in.nextPart = cur + 1 < controller->songCount() && controller->isPart (cur + 1);
         const ks::P kud[4] = { ks::P::KMuteOn, ks::P::KWahOn, ks::P::KRoomOn, ks::P::KTapeOn };
         for (int i = 0; i < 4; ++i) in.kuddle[i] = engine.getParam (kud[i]) > 0.5f;
+        // 0.6.21: the input meter, the note ripple, Song mode's wipe, sleep and the goodbye
+        const double dt = std::clamp (now - lastLightsAt, 0.0, 0.5);
+        lastLightsAt = now;
+        const float inDb = Decibels::gainToDecibels (m.inPeak, -100.0f);
+        inputHoldDb = std::max (inDb, inputHoldDb - (float) (30.0 * dt));
+        in.inputMeter = engine.getParam (ks::P::LightMeter) > 0.5f;
+        in.inputDb = inputHoldDb;
+        if (m.onsets != lastOnsets)
+        {
+            lastOnsets = m.onsets;
+            lastOnsetAt = now;
+            onsetStrength = std::clamp ((m.onsetStrength - 1.0f) * 0.5f + 0.3f, 0.2f, 1.0f);
+            lastActive = now;
+        }
+        in.ripple = engine.getParam (ks::P::LightRipple) > 0.5f;
+        in.lastOnset = lastOnsetAt;
+        in.onsetStrength = onsetStrength;
+        in.wipeAt = wipeAt;
+        in.wipePart = wipePart;
+        // asleep after a few minutes with nothing played or pressed; anything wakes it straight away
+        if (lastActive <= 0) lastActive = now;
+        if (inDb > -40.0f || m.tunerOn || in.tapping || in.combo >= 0 || in.pedalShow || held != 0) lastActive = now;
+        if (lastFsTime > lastActive) lastActive = lastFsTime;
+        static const double sleepAfter[4] = { 0, 120, 300, 600 };
+        const int sl = std::clamp ((int) std::lround (engine.getParam (ks::P::LightSleep)), 0, 3);
+        const bool asleep = sl > 0 && now - lastActive > sleepAfter[sl];
+        sleepLevel = asleep ? std::min (1.0f, sleepLevel + (float) (dt / 3.0)) : std::max (0.0f, sleepLevel - (float) (dt / 0.25));
+        in.sleep = sleepLevel;
+        in.goodbyeAt = goodbyeAt;
         lights.show (ks::lights::frame (in), now);
         if (lights.connected() != lightsWere)
         {
@@ -1010,7 +1102,22 @@ private:
         else if (kal)
         {
             v.screen = ks::floor::Screen::Kaleidoscope;
-            if (kalInfo != nullptr) { v.kalName = kalInfo->name; v.kalFrom = kalInfo->from; }
+            if (kalInfo != nullptr)
+            {
+                v.kalName = kalInfo->name; v.kalFrom = kalInfo->from;
+                // what the switches and the pedal do; a pedal whose switches change with one of its
+                // controls (Divebomb's Section) is read once a second (0.6.21)
+                if (*kalInfo->altParam != 0 && rack && now - kalAltCheckedAt > 1.0)
+                {
+                    kalAltCheckedAt = now;
+                    kalAlt = String (rack->paramText (kalInfo->altParam)).equalsIgnoreCase (kalInfo->altValue);
+                }
+                const bool alt = *kalInfo->altParam != 0 && kalAlt;
+                const auto& sw = alt ? kalInfo->altSw : kalInfo->sw;
+                for (size_t i = 0; i < 4; ++i) { v.kalTap[i] = sw[i].label; v.kalHold[i] = sw[i].holdShort; }
+                v.kalExp = alt ? kalInfo->altExp : kalInfo->exp;
+                v.kalCombo = kalInfo->comboShort;
+            }
             else if (! controller->kalLoaded().empty()) v.kalName = controller->kalLoaded();
             v.kalColour = kalColour;
         }
@@ -1095,7 +1202,9 @@ private:
         {
             Logger::writeToLog ("Service button: shutting the Pi down");
             controller->notify ("SHUTTING DOWN");
-            askPower ("off");
+            // the lights say goodbye first (0.6.22), then the Pi goes off
+            goodbyeAt = Time::getMillisecondCounterHiRes() * 0.001;
+            Timer::callAfterDelay ((int) (ks::lights::kGoodbyeFor * 1000) + 100, [this] { askPower ("off"); });
         }
         else if (action == SB::Action::WifiReset)
         {
@@ -1155,6 +1264,13 @@ private:
     struct Alert { String top, bottom, note; bool warning = false; double until = 0; } alert;
     double startedAt = Time::getMillisecondCounterHiRes() * 0.001;
     double lastFsTime = -1;
+    // the lights' extras (0.6.21)
+    double lastLightsAt = 0, lastOnsetAt = -10, wipeAt = -10, lastActive = 0, goodbyeAt = -1, kalAltCheckedAt = -10;
+    int lastOnsets = 0;
+    float inputHoldDb = -100, onsetStrength = 0, sleepLevel = 0;
+    bool wipePart = false, kalAlt = false;
+    std::string kalLoggedId;
+    std::atomic<bool> kalExpLogged { false }, kalFsLogged { false };
     SystemHealth sys;
     std::unique_ptr<Projector> projector;
     double sysReadAt = -1;

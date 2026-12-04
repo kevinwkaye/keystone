@@ -97,6 +97,16 @@ if [ -d "$TK" ] && [ -n "$TDEV" ] && ls /dev/serial/by-id/ 2>/dev/null | grep -q
         log "Couldn't open the Trinkey's drive to update the pedal lights"
     fi
 fi
+# the processor at full speed (0.6.21): the default governor lets the cores slow down when
+# they're quiet and speeds them up as work arrives, and the moment it takes to speed up can
+# make an audio block late. Set at each start, so it's back after every restart. The fan and
+# Health's temperature row keep an eye on the heat.
+for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+    [ -w "$g" ] || continue
+    if [ "$(cat "$g")" != "performance" ] && grep -qw performance "$(dirname "$g")/scaling_available_governors" 2>/dev/null; then
+        echo performance > "$g" && log "Processor set to full speed for the audio ($(basename "$(dirname "$g")"))"
+    fi
+done
 # the watchdogs (0.6.15): the Pi's hardware watchdog, kept going by systemd, reboots the Pi
 # if it locks up; a kernel panic reboots after 5 s. Both take effect straight away.
 if [ -f "$CUR/pi/keystone-watchdog.conf" ] && ! cmp -s "$CUR/pi/keystone-watchdog.conf" /etc/systemd/system.conf.d/keystone-watchdog.conf; then

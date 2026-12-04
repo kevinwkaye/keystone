@@ -74,7 +74,7 @@ private:
     // input channel choice (Auto picks the louder input, with hysteresis)
     float chanLevel[2] { 0, 0 };
     int chosen = 1, louderFor = 0;
-    std::atomic<int> chosenChannel { 1 }, lateCallbacks { 0 }, silentInputBlocks { 0 }, xrunsBase { 0 };
+    std::atomic<int> chosenChannel { 1 }, lateCallbacks { 0 }, badlyLateCallbacks { 0 }, silentInputBlocks { 0 }, xrunsBase { 0 };
     std::atomic<int64_t> callbacks { 0 };   // the watchdog checks these keep coming
     int64_t lastCallbacks = -1;
     int stalledTicks = 0;
@@ -90,5 +90,11 @@ private:
     void findFinish (int step);
     juce::String settingNow() const;
     double callbackBudgetMs = 3.0;
+#if JUCE_LINUX
+    pthread_t rtThread {};
+    bool rtThreadSet = false;
+#endif
+    std::atomic<int> rtState { 0 };   // the audio thread: 0 not yet, 1 real-time on its own core, 2 real-time, 3 ordinary
+    int rtLogged = 0;
     juce::CriticalSection statusLock;
 };

@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -84,6 +85,10 @@ struct View
     // Kaleidoscope: name empty while picking
     std::string kalName, kalFrom;
     uint32_t kalColour = 0xC8C8C8;
+    // what each footswitch does on the loaded pedal (tap word, hold word), what the expression
+    // pedal moves and A+B's job (0.6.21); empty ones are left off
+    std::array<std::string, 4> kalTap, kalHold;
+    std::string kalExp, kalCombo;
 
     bool operator== (const View&) const = default;
 };

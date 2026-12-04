@@ -40,6 +40,19 @@ int main (int argc, char** argv)
         }
         for (int k = 0; k < 60; ++k) { std::fill (out.begin(), out.end(), 0.0f); rack.process (in.data(), out.data(), n, false); MessageManager::getInstance()->runDispatchLoopUntil (5); }
         const auto params = JSON::parse (String (rack.paramsJson()));
+        // what each pedal's expression pedal does, for the floor screen's Kaleidoscope page
+        if (auto* arr = params.getArray())
+            for (auto& p : *arr)
+            {
+                const auto nm = p["name"].toString();
+                if (nm.containsIgnoreCase ("xpression") || nm.containsIgnoreCase ("exp ") || nm.startsWithIgnoreCase ("exp")
+                    || nm.containsIgnoreCase ("treadle") || nm.containsIgnoreCase ("pedal"))
+                {
+                    String ch;
+                    if (auto* c = p["choices"].getArray()) for (auto& x : *c) ch << x.toString() << " | ";
+                    std::printf ("exp-dump %s: \"%s\" = \"%s\"  [%s]\n", id.c_str(), nm.toRawUTF8(), p["text"].toString().toRawUTF8(), ch.toRawUTF8());
+                }
+            }
         double phase = 0, secs = 0;
         float peak = 0;
         bool finite = true;

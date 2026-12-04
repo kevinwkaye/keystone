@@ -2,6 +2,7 @@
 // screens canvas. Usage: floor_preview [folder]   (default: the current folder)
 
 #include "FloorScreen.h"
+#include "keystone/Pedals.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb/stb_image_write.h"
@@ -101,8 +102,20 @@ int main (int argc, char** argv)
 
     v = {};
     v.screen = Screen::Kaleidoscope;
-    v.kalName = "Bitrot"; v.kalFrom = "EarthQuaker Data Corrupter"; v.kalColour = 0x9BE564;
-    ok &= save ("kaleidoscope", v);
+    auto pedal = [&] (const char* id, bool alt, const char* file)
+    {
+        const auto* p = ks::findPedal (id);
+        v.kalName = p->name; v.kalFrom = p->from; v.kalColour = (uint32_t) std::stoul (p->colour + 1, nullptr, 16);
+        const auto& sw = alt ? p->altSw : p->sw;
+        for (int i = 0; i < 4; ++i) { v.kalTap[(size_t) i] = sw[(size_t) i].label; v.kalHold[(size_t) i] = sw[(size_t) i].holdShort; }
+        v.kalExp = alt ? p->altExp : p->exp; v.kalCombo = p->comboShort;
+        return save (file, v);
+    };
+    ok &= pedal ("bitrot", false, "kaleidoscope");
+    ok &= pedal ("murmur", false, "kaleidoscope-murmur");
+    ok &= pedal ("divebomb", false, "kaleidoscope-divebomb-treadle");
+    ok &= pedal ("divebomb", true, "kaleidoscope-divebomb-stomp");
+    ok &= pedal ("prismpatch", false, "kaleidoscope-prism-patch");
     v.kalName = v.kalFrom = ""; v.kalColour = 0xC8C8C8;
     ok &= save ("kaleidoscope-picking", v);
     return ok ? 0 : 1;

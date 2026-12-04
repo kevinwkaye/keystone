@@ -15,9 +15,10 @@ namespace ks
 {
 struct PedalSwitch
 {
-    const char* label;   // short, for the floor screen tile
-    const char* tap;     // what a tap does
-    const char* hold;    // what a hold does ("" for nothing)
+    const char* label = "";   // short, for the floor screen tile
+    const char* tap = "";     // what a tap does
+    const char* hold = "";    // what a hold does ("" for nothing)
+    const char* holdShort = "";   // the hold in a word or two, for the tile's strip (0.6.21)
 };
 
 struct PedalInfo
@@ -28,67 +29,80 @@ struct PedalInfo
     const char* colour;   // its colour on the phone, the floor screen and Pebble's eyes
     std::array<PedalSwitch, 4> sw;
     const char* combos;   // the two-switch jobs worth knowing, in a line
+    // the floor screen's Kaleidoscope page (0.6.21)
+    const char* exp = "";         // what the expression pedal moves, in a word or two
+    const char* comboShort = "";  // A+B's job in a word or two
+    // a pedal whose switches change with one of its own controls (Divebomb's Section): when
+    // altParam reads altValue, altSw and altExp apply
+    const char* altParam = "";
+    const char* altValue = "";
+    std::array<PedalSwitch, 4> altSw {};
+    const char* altExp = "";
 };
 
 inline const std::array<PedalInfo, 14>& pedalTable()
 {
     static const std::array<PedalInfo, 14> t { {
         { "murmur", "Murmur", "Chase Bliss MOOD", "#9B8CFF",
-          { { { "WET", "Wet channel on or off", "Freeze" }, { "LOOP", "Loop: record, play, stop", "Overdub" },
-              { "TAP", "Tap the delay time", "Save to the slot" }, { "SLOT", "Next preset slot", "Previous slot" } } },
-          "A and B together switch both channels. Hold B and C for Murk." },
+          { { { "WET", "Wet channel on or off", "Freeze", "FREEZE" }, { "LOOP", "Loop: record, play, stop", "Overdub", "OVERDUB" },
+              { "TAP", "Tap the delay time", "Save to the slot", "SAVE" }, { "SLOT", "Next preset slot", "Previous slot", "PREVIOUS" } } },
+          "A and B together switch both channels. Hold B and C for Murk.", "", "BOTH CHANNELS" },
         { "afterglow", "Afterglow", "Gamechanger Audio PLUS", "#F2C14E",
-          { { { "CATCH", "Brass pedal: catch a layer", "" }, { "ON", "Footswitch on or off", "Wet, Latch or Hide" },
-              { "KILL DRY", "Kill Dry on or off", "Clear every layer" }, { "PRESET", "Next preset", "Previous preset" } } },
-          "A and B together bypass it." },
+          { { { "CATCH", "Brass pedal: catch a layer", "", "" }, { "ON", "Footswitch on or off", "Wet, Latch or Hide", "MODE" },
+              { "KILL DRY", "Kill Dry on or off", "Clear every layer", "CLEAR ALL" }, { "PRESET", "Next preset", "Previous preset", "PREVIOUS" } } },
+          "A and B together bypass it.", "", "BYPASS" },
         { "oilslick", "OilSlick", "EarthQuaker Rainbow Machine", "#5FD3C6",
-          { { { "ON", "On or off", "On while held" }, { "MAGIC", "Magic on or off", "Runaway" },
-              { "JUMP", "Jump a third up", "Dive a fourth down" }, { "FREEZE", "Freeze on or off", "Freeze while held" } } },
-          "A and B together tame the feedback." },
+          { { { "ON", "On or off", "On while held", "WHILE HELD" }, { "MAGIC", "Magic on or off", "Runaway", "RUNAWAY" },
+              { "JUMP", "Jump a third up", "Dive a fourth down", "DIVE 4TH" }, { "FREEZE", "Freeze on or off", "Freeze while held", "WHILE HELD" } } },
+          "A and B together tame the feedback.", "", "TAME IT" },
         { "changeling", "Changeling", "Meris Enzo", "#FF7AA8",
-          { { { "ON", "On or off", "Saw or square" }, { "TAP", "Tap tempo", "Runaway delay" },
-              { "MODE", "Next synth mode", "Ring chaos" }, { "SUSTAIN", "Sustain latch", "Sustain while held" } } },
-          "" },
+          { { { "ON", "On or off", "Saw or square", "SAW/SQUARE" }, { "TAP", "Tap tempo", "Runaway delay", "RUNAWAY" },
+              { "MODE", "Next synth mode", "Ring chaos", "RING CHAOS" }, { "SUSTAIN", "Sustain latch", "Sustain while held", "WHILE HELD" } } },
+          "", "", "" },
         { "backtrack", "Backtrack", "Montreal Assembly Count to 5", "#E8935A",
-          { { { "ON", "On or off", "Transcend" }, { "SOFT", "Soft switch", "Freeze, sample or record" },
-              { "REVERSE", "Reverse", "Reverse while held" }, { "PRESET", "Next preset", "Previous preset" } } },
-          "A and B together change mode." },
+          { { { "ON", "On or off", "Transcend", "TRANSCEND" }, { "SOFT", "Soft switch", "Freeze, sample or record", "FREEZE/REC" },
+              { "REVERSE", "Reverse", "Reverse while held", "WHILE HELD" }, { "PRESET", "Next preset", "Previous preset", "PREVIOUS" } } },
+          "A and B together change mode.", "", "NEXT MODE" },
         { "speckle", "Speckle", "Hologram Microcosm", "#85B7EB",
-          { { { "ON", "On or off", "Reverse while held" }, { "HOLD", "Hold on or off", "Hold while held" },
-              { "REC", "Loop record or overdub", "Undo" }, { "PLAY", "Loop stop or play", "Erase" } } },
-          "A and B together: next effect." },
+          { { { "ON", "On or off", "Reverse while held", "REVERSE" }, { "HOLD", "Hold on or off", "Hold while held", "WHILE HELD" },
+              { "REC", "Loop record or overdub", "Undo", "UNDO" }, { "PLAY", "Loop stop or play", "Erase", "ERASE" } } },
+          "A and B together: next effect.", "", "NEXT EFFECT" },
         { "jetstream", "Jetstream", "Hologram Infinite Jets", "#6FA8FF",
-          { { { "JET A", "Catch", "Sustain while held" }, { "JET B", "Catch", "Sustain while held" },
-              { "MEMORY", "Hold Memory on or off", "Bypass" }, { "PRESET", "Next preset", "Previous preset" } } },
-          "A and B together bypass it." },
+          { { { "JET A", "Catch", "Sustain while held", "SUSTAIN" }, { "JET B", "Catch", "Sustain while held", "SUSTAIN" },
+              { "MEMORY", "Hold Memory on or off", "Bypass", "BYPASS" }, { "PRESET", "Next preset", "Previous preset", "PREVIOUS" } } },
+          "A and B together bypass it.", "", "BYPASS" },
         { "prismpatch", "Prism Patch", "Hologram Chroma Console", "#C792EA",
-          { { { "SLOT 1", "Module 1 on or off", "Bypass everything" }, { "SLOT 2", "Module 2 on or off", "Capture" },
-              { "SLOT 3", "Module 3 on or off", "Gestures" }, { "SLOT 4", "Module 4 on or off", "Tap tempo" } } },
-          "A and B together: next preset." },
+          { { { "SLOT 1", "Module 1 on or off", "Bypass everything", "BYPASS ALL" }, { "SLOT 2", "Module 2 on or off", "Capture", "CAPTURE" },
+              { "SLOT 3", "Module 3 on or off", "Gestures", "GESTURES" }, { "SLOT 4", "Module 4 on or off", "Tap tempo", "TAP TEMPO" } } },
+          "A and B together: next preset.", "", "NEXT PRESET" },
         { "bitrot", "Bitrot", "EarthQuaker Data Corrupter", "#9BE564",
-          { { { "ON", "On or off", "On while held" }, { "SUB", "Next subharmonic", "Previous subharmonic" },
-              { "FREEZE", "Freeze on or off", "Freeze while held" }, { "OCT UP", "Octave up on or off", "Octave up while held" } } },
-          "A and B together: next preset." },
+          { { { "ON", "On or off", "On while held", "WHILE HELD" }, { "SUB", "Next subharmonic", "Previous subharmonic", "PREVIOUS" },
+              { "FREEZE", "Freeze on or off", "Freeze while held", "WHILE HELD" }, { "OCT UP", "Octave up on or off", "Octave up while held", "WHILE HELD" } } },
+          "A and B together: next preset.", "", "NEXT PRESET" },
         { "monolith", "Monolith", "Meris Mercury7", "#B8C4D6",
-          { { { "ON", "On or off, with trails", "Clear the tail" }, { "SWELL", "Auto swell on or off", "Swell while held" },
-              { "INFINITE", "Infinite on or off", "Infinite while held" }, { "SHIMMER", "Shimmer on or off", "Shimmer while held" } } },
-          "A and B together: next preset." },
+          { { { "ON", "On or off, with trails", "Clear the tail", "CLEAR TAIL" }, { "SWELL", "Auto swell on or off", "Swell while held", "WHILE HELD" },
+              { "INFINITE", "Infinite on or off", "Infinite while held", "WHILE HELD" }, { "SHIMMER", "Shimmer on or off", "Shimmer while held", "WHILE HELD" } } },
+          "A and B together: next preset.", "", "NEXT PRESET" },
         { "seasick", "SeaSick", "Fairfield Shallow Water", "#4FC1A6",
-          { { { "ON", "On or off", "On while held" }, { "SEASICK", "Seasick on or off", "Swell into it" },
-              { "FREEZE", "Freeze on or off", "Freeze while held" }, { "RE-ROLL", "A fresh lurch", "Pluck" } } },
-          "A and B together calm it down." },
+          { { { "ON", "On or off", "On while held", "WHILE HELD" }, { "SEASICK", "Seasick on or off", "Swell into it", "SWELL IN" },
+              { "FREEZE", "Freeze on or off", "Freeze while held", "WHILE HELD" }, { "RE-ROLL", "A fresh lurch", "Pluck", "PLUCK" } } },
+          "A and B together calm it down.", "", "CALM IT" },
         { "lathe", "Lathe", "Chase Bliss Warped Vinyl", "#D9A066",
-          { { { "ON", "On or off", "On while held" }, { "TAP", "Tap tempo", "Brake" },
-              { "RAMP", "Run the ramp once", "Ramp while held" }, { "PRESET", "Preset A or B", "Save to the slot" } } },
-          "A and B together reset the ramp." },
+          { { { "ON", "On or off", "On while held", "WHILE HELD" }, { "TAP", "Tap tempo", "Brake", "BRAKE" },
+              { "RAMP", "Run the ramp once", "Ramp while held", "WHILE HELD" }, { "PRESET", "Preset A or B", "Save to the slot", "SAVE" } } },
+          "A and B together reset the ramp.", "", "RESET RAMP" },
         { "grotto", "Grotto", "EarthQuaker Afterneath", "#7E9CD8",
-          { { { "ON", "On or off, the cave rings out", "On while held" }, { "RUNAWAY", "Runaway on or off", "Runaway while held" },
-              { "FREEZE", "Freeze on or off", "Freeze while held" }, { "DRY KILL", "Dry Kill on or off", "Dry Kill while held" } } },
-          "A and B together tame it." },
+          { { { "ON", "On or off, the cave rings out", "On while held", "WHILE HELD" }, { "RUNAWAY", "Runaway on or off", "Runaway while held", "WHILE HELD" },
+              { "FREEZE", "Freeze on or off", "Freeze while held", "WHILE HELD" }, { "DRY KILL", "Dry Kill on or off", "Dry Kill while held", "WHILE HELD" } } },
+          "A and B together tame it.", "", "TAME IT" },
         { "divebomb", "Divebomb", "Treadle and stomp pitch", "#FF6B5B",
-          { { { "ON", "On or off", "Classic or chords" }, { "WHAMMY", "Whammy while held", "" },
-              { "NEXT", "Next setting", "Previous setting" }, { "SHIFT", "Shift layer", "Shift while held" } } },
-          "A and B together swap Treadle and Stomp. Hold B and C for the next model." },
+          { { { "ON", "On or off", "Classic or chords", "CLASSIC/CHORDS" }, { "WHAMMY", "Whammy while held", "", "" },
+              { "NEXT", "Next setting", "Previous setting", "PREVIOUS" }, { "SHIFT", "Shift layer", "Shift while held", "WHILE HELD" } } },
+          "A and B together swap Treadle and Stomp. Hold B and C for the next model.",
+          "TREADLE", "SWAP SIDE", "Section", "Stomp",
+          { { { "ON", "On or off", "Trill", "TRILL" }, { "PITCH 1", "Pitch 1, or the glide", "", "" },
+              { "PITCH 2", "Pitch 2", "", "" }, { "DROP", "The drop", "", "" } } },
+          "TRILL RATE" },
     } };
     return t;
 }

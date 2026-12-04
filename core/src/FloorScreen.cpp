@@ -530,11 +530,50 @@ struct Renderer::Impl
     void kaleidoscope (const View& v)
     {
         const Col c = hex (v.kalColour);
-        tag ("KALEIDOSCOPE", c, kDark);
-        roundRect (24, 72, 592, 286, kCard, 10);
-        textCentred (v.kalName.empty() ? "PICK A PEDAL" : v.kalName, 24, 72, 592, 286, 110, v.kalName.empty() ? kCream : c, 0.02f, 48);
-        rect (24, 72 + 141.5f, 592, 3, kBlack);
-        if (! v.kalFrom.empty()) textAt (v.kalFrom, 24, 414, 30, kCream, 0.04f, false, 0, 592, 18);
+        if (v.kalName.empty())
+        {
+            tag ("KALEIDOSCOPE", c, kDark);
+            roundRect (24, 72, 592, 286, kCard, 10);
+            textCentred ("PICK A PEDAL", 24, 72, 592, 286, 110, kCream, 0.02f, 48);
+            textAt ("TAP A OR B TO LOOK, D TO LOAD", 24, 414, 26, kMute, 0.04f, false, 0, 592, 16);
+            return;
+        }
+        // the pedal: a card with a strip of its colour along the top, like a Stomp bank
+        const float tagEnd = tag ("KALEIDOSCOPE", c, kDark);
+        if (! v.kalFrom.empty()) textAt (v.kalFrom, 616, 40, 22, kMute, 0.06f, true, 0, 616 - tagEnd - 16, 12);
+        roundRect (24, 72, 592, 386, c, 10);
+        roundRect (24, 82, 592, 376, kCard, 0, 0, 10, 10);
+        textAt (v.kalName, 42, 132, 76, c, 0.03f, false, 0, 556, 40);
+        // what each switch does: the job on a tap big, its hold on the strip along the bottom
+        const char* letters[4] = { "A", "B", "C", "D" };
+        const float bw = (556 - 24) / 4.0f, top = 186, h = 182;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float x = 42 + i * (bw + 8);
+            roundRect (x, top, bw, h, kOff, 8);
+            textCentred (letters[i], x, top + 6, bw, 60, 44, c);
+            textCentred (v.kalTap[(size_t) i].empty() ? "-" : v.kalTap[(size_t) i], x - 4, top + 64, bw + 8, 44, 28, kCream, 0.03f, 14);
+            const std::string& hold = v.kalHold[(size_t) i];
+            roundRect (x, top + h - 58, bw, 58, kStripOff, 0, 0, 8, 8);
+            if (! hold.empty())
+            {
+                textCentred ("HOLD", x, top + h - 56, bw, 22, 14, kMute, 0.12f);
+                textCentred (hold, x - 6, top + h - 34, bw + 12, 30, 20, kCream, 0.03f, 11);
+            }
+        }
+        // the expression pedal and the two-switch job along the bottom
+        const float y = top + h + 12;
+        float x = 42;
+        if (! v.kalExp.empty())
+        {
+            x += textAt ("PEDAL", x, y + 26, 20, kMute, 0.08f) + 10;
+            x += textAt (v.kalExp, x, y + 26, 24, kCream, 0.04f, false, 0, 300 - (x - 42), 14) + 28;
+        }
+        if (! v.kalCombo.empty())
+        {
+            const float w = textAt ("A+B", x, y + 26, 20, kMute, 0.08f) + 10;
+            textAt (v.kalCombo, x + w, y + 26, 24, kCream, 0.04f, false, 0, 598 - x - w, 14);
+        }
     }
 };
 
