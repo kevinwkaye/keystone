@@ -21,6 +21,7 @@ const char* showIf (P p)
     switch (p)
     {
         case P::GrScatter: return "grains.pitch=4";
+        case P::KLoopFree: return "kloop.speed=3";
         case P::DlTapeMachine: case P::DlTapeMode: case P::DlTapeAge: case P::DlWow: case P::DlCrinkle:
         case P::DlBias: case P::DlSpring: case P::DlBoost:
             return "delay.type=2";
@@ -87,6 +88,7 @@ const ModuleInfo* moduleTable (int& count)
         { "k.room", "Room", "Kuddle", "Small dark room or spring" },
         { "k.melt", "Melt sweep", "Kuddle", "The pedal: open to melted" },
         { "k.output", "Output", "Kuddle", "Level" },
+        { "k.loop", "Looper", "Kuddle", "Catch, Wear, speed, Dropper, Scrambler" },
     };
     count = (int) (sizeof (mods) / sizeof (mods[0]));
     return mods;

@@ -12,6 +12,7 @@
 #include "Modules.h"
 #include "KuddleEngine.h"
 #include "Recorder.h"
+#include "Looper.h"
 
 #include <chrono>
 #include <filesystem>
@@ -100,7 +101,9 @@ struct Engine::Impl
     std::string spacePath, spaceName;
     Biquad paHp, paLp;
     Limiter limiter;
-    RoomEq roomKs, roomKud;   // Keystone before its limiter, Kuddle on its way out
+    RoomEq roomKs, roomKud;
+    Looper looper;            // Kuddle's (0.6.26)
+    std::vector<float> kudMono, loopOut;   // Keystone before its limiter, Kuddle on its way out
     VinylBrake brake;
     PlayLevel play;
 
@@ -303,6 +306,8 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     d.paLp.lowPass (5500, 0.707f, s);
     d.limiter.prepare (s);
     d.roomKs.prepare ((float) s); d.roomKud.prepare ((float) s);
+    d.looper.prepare ((float) s);
+    d.kudMono.assign ((size_t) d.maxBlock, 0.0f); d.loopOut.assign ((size_t) d.maxBlock, 0.0f);
     d.brake.prepare ((float) s);
     d.play.prepare (s, 0.045f);
     for (auto* sm : { &d.lowLevel, &d.highLevel, &d.outLevel, &d.tunerGate, &d.bitrotOn, &d.preOn, &d.filtOn, &d.dimOn, &d.wahOn })
@@ -391,6 +396,15 @@ void Engine::setPedal (float pos)
     }
     lastPedal.store (pos);
 }
+
+void Engine::loop (Loop cmd) { impl->looper.request ((int) cmd); }
+Engine::LoopInfo Engine::loopInfo() const
+{
+    const auto& l = impl->looper;
+    return { l.stateNow_(), l.lengthSeconds(), l.position(), l.layers(), l.effectOn(), l.changes() };
+}
+bool Engine::loopCopy (std::vector<float>& out) const { return impl->looper.copyOut (out); }
+void Engine::loopLoad (const std::vector<float>& audio) { impl->looper.load (audio); }
 
 bool Engine::morphing() const
 {
@@ -1006,11 +1020,22 @@ void Engine::process (const float* in, float* out, int numSamples)
             d.kuddle.setParams (kp);
             d.kuddle.process (x, d.kudL.data(), d.kudR.data(), n);
             d.kudGr.store (d.kuddle.optoReductionDb());
+            // the looper hears what Kuddle puts out and plays its loop on top (0.6.26)
+            for (int i = 0; i < n; ++i) { d.kudMono[(size_t) i] = 0.5f * (d.kudL[(size_t) i] + d.kudR[(size_t) i]); d.loopOut[(size_t) i] = 0.0f; }
+            {
+                Looper::Settings ls;
+                static const float bars[] = { 1, 2, 4 };
+                ls.catchBars = bars[std::clamp (Vi (v, P::KLoopCatch), 0, 2)];
+                ls.bpm = V (v, P::KLoopBpm); ls.speed = Vi (v, P::KLoopSpeed); ls.freeSpeed = V (v, P::KLoopFree); ls.dDoes = Vi (v, P::KLoopD);
+                ls.wear = V (v, P::KLoopWear); ls.dropper = V (v, P::KLoopDropper); ls.scramble = V (v, P::KLoopScramble); ls.levelDb = V (v, P::KLoopLevel);
+                ls.meltOn = Vb (v, P::KLoopMelt); ls.additive = Vb (v, P::KLoopAdd); ls.melt = meltPos.load();
+                d.looper.process (d.kudMono.data(), d.loopOut.data(), n, ls);
+            }
             for (int i = 0; i < n; ++i)
             {
                 const float k = d.rigMix.next();
                 // Keystone's input has already faded, so what's left of it is its tails
-                y[i] += d.roomKud.process (0.5f * (d.kudL[(size_t) i] + d.kudR[(size_t) i])) * k;   // mono out, through the Room EQ
+                y[i] += d.roomKud.process (d.kudMono[(size_t) i] + d.loopOut[(size_t) i]) * k;   // mono out, through the Room EQ
             }
         }
         else d.kuddleRunning = false;

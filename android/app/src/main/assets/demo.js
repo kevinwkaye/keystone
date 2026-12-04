@@ -3,6 +3,7 @@
 // settings, songs, banks, modes, the tuner and the meters move as if a bass were playing.
 // Nothing is sent anywhere. Recordings, updates and captures need the real rig.
 window.KSDemo = (function () {
+  var loopSim = { st: 0, len: 0, layers: 0, d: false, t0: 0, from: 0 };
   var st = null, timer = null, t0 = 0, tunerOn = false, droneOn = false, pedal = 0.5, taps = [];
   var NEEDS_RIG = { takes: 1, takeInfo: 1, listen: 1, listenList: 1, listenGet: 1, listenUse: 1, recStop: 1, fw: 1,
     capture: 1, space: 1, learn: 1, calibrate: 1, restartAudio: 1, bufferFind: 1, bufferStop: 1, asioPanel: 1, keep: 1, keepNote: 1, wifi: 1, 'default': 1 };
@@ -41,6 +42,10 @@ window.KSDemo = (function () {
       jobv: pedal, jobOn: true, wait: false, rig: st.rig, dig: Math.min(1, env * 0.9), melt: pedal, sq: 0, pedal: pedal, drone: droneOn ? 1 : 0, swell: false,
       grains: v('grains.on') > 0.5 ? 0.5 * env : 0, clip: false, light: false, cpu: 9.5, buf: 128, sr: 48000, lat: 6.1, rec: { on: false } };
     if (st.values['morph.bank'] && Math.round(st.values['morph.bank']) - 1 === st.bank) m.morph = pedal;
+    if (st.rig === 1) {
+      var Ls = loopSim, el = Ls.st === 1 ? (Date.now() - Ls.from) / 1000 : Ls.len;
+      m.loop = { st: Ls.st, s: Math.round(el * 10) / 10, p: Ls.len && (Ls.st === 2 || Ls.st === 3) ? (((Date.now() - Ls.t0) / 1000 / (Ls.d ? 2 : 1)) % Ls.len) / Ls.len : 0, layers: Ls.layers, d: Ls.d };
+    }
     if (tunerOn) {
       var cents = 6 * Math.sin(t * 0.9) + 2 * Math.sin(t * 2.3);
       m.tuner = { on: true, note: 'A', oct: 1, cents: Math.round(cents * 10) / 10, hz: Math.round(55 * Math.pow(2, cents / 1200) * 10) / 10, valid: true };
@@ -89,6 +94,22 @@ window.KSDemo = (function () {
       case 'footMode': st.footMode = m.m ? 1 : 0; reply(state()); toast(st.footMode ? 'SONG MODE' : 'STOMP MODE'); break;
       case 'rig': st.rig = m.r ? 1 : 0; reply(state()); toast(st.rig ? 'KUDDLE' : 'KEYSTONE'); break;
       case 'stomp': stomp(m.k); break;
+      case 'loopMode': st.loopMode = m.on !== undefined ? !!m.on : !st.loopMode; reply(state()); toast(st.loopMode ? 'LOOP MODE' : 'KUDDLE'); break;
+      case 'loop':   // Kuddle's looper (0.6.26), pretended: a loop is as long as you record it
+        var L = loopSim, now2 = Date.now();
+        if (m.op === 'rec') {
+          if (L.st === 0) { L.st = 1; L.from = now2; toast('RECORDING'); }
+          else if (L.st === 1) { L.len = Math.max(0.5, (now2 - L.from) / 1000); L.st = 2; L.layers = 1; L.t0 = now2; toast('PLAYING'); }
+          else if (L.st === 3) { L.st = 2; toast('PLAYING'); }
+          else { L.st = 3; L.layers++; toast('OVERDUB'); }
+        } else if (m.op === 'play') {
+          if (L.st === 0) toast('NO LOOP YET');
+          else if (L.st === 4) { L.st = 2; L.t0 = now2; toast('PLAYING'); } else { L.st = 4; toast('STOPPED'); }
+        } else if (m.op === 'catch') { L.st = 2; L.len = [2, 4, 8][Math.round(v('kloop.catch'))] * 60 / Math.max(40, v('kloop.bpm') || 90); L.layers = 1; L.t0 = now2; toast('CAUGHT'); }
+        else if (m.op === 'd') { L.d = !L.d; toast(L.d ? 'HALF SPEED' : 'HALF SPEED OFF'); }
+        else if (m.op === 'undo') { L.layers = Math.max(L.st ? 1 : 0, L.layers - 1); toast('UNDO'); }
+        else if (m.op === 'clear') { L.st = 0; L.layers = 0; L.len = 0; toast('LOOP CLEARED'); }
+        break;
       case 'move':   // Movement (0.6.25): kept with the demo song
         st.moves = st.moves || {};
         if (m.op === 'clear') delete st.moves[m.id]; else st.moves[m.id] = m.m;

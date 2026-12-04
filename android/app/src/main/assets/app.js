@@ -61,6 +61,7 @@ var KS = (function () {
         S.maxSongs = m.maxSongs; S.captures = m.captures || []; S.capture = m.capture; S.captureFile = m.captureFile; S.spaces = m.spaces || []; S.space = m.space || ''; S.spaceFile = m.spaceFile || '';
         S.namAvailable = m.namAvailable; S.footswitch = m.footswitch; S.audio = m.audio; S.keeperLive = m.keeperLive; S.wifi = m.wifi || null; S.powerCan = !!m.powerCan;
         S.kal = m.kal || { on: false, loaded: '', pick: 0, installed: [], gigLock: false };
+        S.loopMode = !!m.loopMode;
         S.moves = m.moves || {}; S.morph = m.morph || { heel: false, toe: false, list: [] };
         if (!S.kal.loaded) { S.kalParams = []; S.kalId = ''; }
         else if (S.kal.loaded !== S.kalId) send({ t: 'kalParams' });
@@ -940,6 +941,66 @@ var KS = (function () {
       (on ? '' : '<span class="small">Off: switch it on at the top. Your songs never change, whichever room you pick.</span>');
   }
 
+  // ---------------------------------------------------------------- Kuddle's looper (0.6.26)
+  var LOOP_ST = ['NO LOOP YET', 'RECORDING', 'PLAYING', 'OVERDUB', 'STOPPED'], LOOP_COL = ['#8A6A50', '#E5484D', '#5DCAA5', '#F28C28', '#C9AE92'];
+  var LOOP_D = ['Half speed', 'Reverse', 'Tape stop'], LOOP_SPEED = ['½ speed', '', '2× speed', 'free speed'];
+  function loopNow() { return (S.meter && S.meter.loop) || { st: 0, s: 0, p: 0, layers: 0, d: false }; }
+  function loopKey() { var l = loopNow(); return [l.st, l.layers, l.d, S.loopMode].join('|'); }
+  function loopInfoText(l) {
+    if (!l.st) return 'Tap A to record, or C to catch what you just played';
+    var sp = LOOP_SPEED[Math.round(val('kloop.speed'))], dj = Math.round(val('kloop.dDoes'));
+    var bits = [l.s.toFixed(1) + ' s', l.layers + (l.layers === 1 ? ' layer' : ' layers')];
+    if (sp) bits.push(sp);
+    if (l.d) bits.push(LOOP_D[dj].toLowerCase());
+    return bits.join(' · ');
+  }
+  function kudStrip() {
+    var lm = !!S.loopMode;
+    return '<div class="mstrip" style="border-color:' + (lm ? '#F28C28' : '#4A3426') + '"><span class="mtx"><span class="mk">FOOTSWITCHES</span>' +
+      '<span class="mname" style="color:' + (lm ? '#F28C28' : '#C9AE92') + '">' + (lm ? 'LOOP MODE' : 'KUDDLE') + '</span></span>' +
+      '<button type="button" class="mq" data-act="guide" aria-label="What the footswitches do">?</button>' +
+      '<button type="button" class="mswap" data-act="loopMode" aria-label="Swap to ' + (lm ? 'Kuddle\'s switches' : 'Loop mode') + '">SWAP</button></div>';
+  }
+  function loopCard() {
+    var l = loopNow();
+    return '<div class="card loopcard"><span style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+      '<span style="display:flex;align-items:center;gap:8px"><span class="hdot" id="loopDot" style="background:' + LOOP_COL[l.st] + '"></span><span id="loopSt" style="font-size:17px;font-weight:700;letter-spacing:.06em">' + LOOP_ST[l.st] + '</span></span>' +
+      '<span class="small" id="loopInfo" style="text-align:right">' + esc(loopInfoText(l)) + '</span></span>' +
+      '<span class="loopbar"><span id="loopBar" style="width:' + Math.round((l.p || 0) * 100) + '%"></span></span>' +
+      '<span style="display:flex;justify-content:space-between;font-size:12px;color:#8A6A50"><span>WEAR ' + Math.round(val('kloop.wear') * 100) + '%</span><span>' + (val('kloop.melt') > 0.5 ? 'MELT ON THE LOOP' : 'MELT ON KUDDLE') + '</span></span></div>';
+  }
+  function loopTiles() {
+    var l = loopNow(), dj = Math.round(val('kloop.dDoes')), bars = ['1 BAR', '2 BARS', '4 BARS'][Math.round(val('kloop.catch'))] || '2 BARS';
+    var t = [
+      { k: 'A', name: 'Record', st: l.st === 1 ? 'RECORDING' : l.st === 3 ? 'OVERDUB' : l.st ? 'TO DUB' : 'READY', op: 'rec', col: l.st === 1 || l.st === 3 ? '#E5484D' : '' },
+      { k: 'B', name: 'Play', st: l.st === 2 || l.st === 3 ? 'PLAYING' : l.st === 4 ? 'STOPPED' : 'NO LOOP', op: 'play', col: l.st === 2 || l.st === 3 ? '#5DCAA5' : '' },
+      { k: 'C', name: 'Catch', st: bars, op: 'catch', col: '' },
+      { k: 'D', name: LOOP_D[dj], st: l.d ? 'ON' : 'OFF', op: 'd', col: l.d ? '#F28C28' : '' }];
+    return '<div class="stomps">' + t.map(function (x) {
+      return '<div class="stomp" style="border-color:' + (x.col || '#4A3426') + '"><button type="button" class="sw" data-loop="' + x.op + '" aria-label="' + esc(x.name) + '">' +
+        '<span class="head">' + flip(x.k) + '<span class="nm">' + esc(x.name) + '</span></span><span class="st" style="color:' + (x.col || '#C9AE92') + '">' + x.st + '</span></button>' +
+        '<button type="button" class="open" data-module="k.loop" aria-label="Looper settings">' + ICON.right + '</button></div>';
+    }).join('') + '</div>' +
+      '<span class="small">Hold A: undo the last layer. Hold D: clear. Tap C and D together: back to Kuddle\'s switches.</span>' +
+      '<button type="button" class="visline" data-module="k.loop"><span class="vt"><span class="label" style="font-size:11px">Looper</span><span class="vname">Wear, speed, Dropper, Scrambler, Additive</span></span>' + ICON.right + '</button>';
+  }
+  function kudGuideSheet() {
+    var lm = !!S.loopMode;
+    var rows = lm ? [['A', 'Record, overdub', 'Undo a layer'], ['B', 'Play, stop', ''], ['C', 'Catch the last ' + (['bar', '2 bars', '4 bars'][Math.round(val('kloop.catch'))] || '2 bars'), ''], ['D', LOOP_D[Math.round(val('kloop.dDoes'))], 'Clear the loop']]
+      : [['A', 'Mute', 'Last preset'], ['B', 'Auto wah', 'Next preset'], ['C', 'Room', 'Tuner'], ['D', 'Tape push', 'Squeeze']];
+    sheetEl.hidden = false;
+    sheetEl.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><span style="display:flex;flex-direction:column">' +
+        '<span class="label">Your footswitches now</span><span style="font-size:22px;font-weight:700;letter-spacing:.06em;color:#F28C28">' + (lm ? 'LOOP MODE' : 'KUDDLE') + '</span></span>' +
+        '<button type="button" class="back" data-act="guideClose" style="min-height:44px;font-weight:700">Done</button></div>' +
+      '<div class="gtable"><div class="grow ghead"><span></span><span class="label">' + (lm ? 'Press' : 'Tap') + '</span><span class="label">Hold</span></div>' + rows.map(function (r) {
+        return '<div class="grow"><span class="flip" style="width:30px;height:36px;font-size:20px">' + r[0] + '</span><span>' + esc(r[1]) + '</span><span' + (r[2] ? '' : ' style="color:#8A6A50"') + '>' + esc(r[2] || 'Nothing') + '</span></div>';
+      }).join('') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px"><span class="label">Together</span>' +
+        '<span style="font-size:16px"><b style="display:inline-block;width:56px">C + D</b>Tap: ' + (lm ? 'back to Kuddle\'s switches' : 'Loop mode') + '. Hold: Keep.</span>' +
+        '<span style="font-size:16px"><b style="display:inline-block;width:56px">A + B</b>Hold: on to Kaleidoscope.</span></div>' +
+      (lm ? '<span class="small">A, B and C act the moment your foot goes down, so they land on the beat.</span>' : '');
+  }
+
   // Rig's status rows, each tagged with the tile it lives under (0.6.23)
   var RIG_TILES = { keystone: 'Keystone', controls: 'Controls', connection: 'Connection', kal: 'Kaleidoscope', files: 'Files', updates: 'Updates' };
   function healthRows() {
@@ -1289,10 +1350,11 @@ var KS = (function () {
       (S.edited ? ', <span class="edited">edited</span>' : '') + '</span></span></button>' +
       '<button type="button" class="arrow" data-act="next" aria-label="Next song">' + ICON.right + '</button></div>' +
       saveBar() +
-      (K ? '' : modeStrip()) +
+      (K ? kudStrip() : modeStrip()) +
+      (K && S.loopMode ? loopCard() : '') +
       (K ? '' : S.footMode === 1 ? '<span class="label">Effects in this song (phone only)</span>' : bankBar()) +
-      '<div class="stomps' + (!K && S.footMode === 1 ? ' phoneonly' : '') + '">' + stomps + '</div>' + holds + note +
-      (K ? '<span class="small">Hold A or B for the last or next preset. Hold C: tuner. Hold D: squeeze. Hold C and D: Keep.</span>' : '') +
+      (K && S.loopMode ? loopTiles() : '<div class="stomps' + (!K && S.footMode === 1 ? ' phoneonly' : '') + '">' + stomps + '</div>') + holds + note +
+      (K && !S.loopMode ? '<span class="small">Hold A or B for the last or next preset. Hold C: tuner. Hold D: squeeze. Tap C and D together: Loop mode.</span>' : '') +
       '<div class="minis" style="grid-template-columns:repeat(' + (K ? 2 : 3) + ',minmax(0,1fr))">' + out + tempo + pedal + '</div>' +
       (K ? '' : visualCard()) +
       nav('play') + '</section>';
@@ -1444,7 +1506,7 @@ var KS = (function () {
     var by = {}; S.modules.forEach(function (m) { by[m.id] = m; });
     var dimFull = Math.round(val('dim.path')) === 1, place = Math.round(val('bitrot.place'));
     if (kud()) {
-      var kl = [['Kuddle', ['k.input', 'k.mute', 'k.wah', 'k.di', 'k.opto', 'k.tape', 'k.tone', 'k.room']], ['Control', ['k.melt', 'footswitches', 'k.output', 'output']]];
+      var kl = [['Kuddle', ['k.input', 'k.mute', 'k.wah', 'k.di', 'k.opto', 'k.tape', 'k.tone', 'k.room']], ['Control', ['k.loop', 'k.melt', 'footswitches', 'k.output', 'output']]];
       return kl.map(function (pg) { return [pg[0], pg[1].filter(function (id) { return by[id]; }).map(function (id) { return by[id]; })]; });
     }
     var paths = [
@@ -1677,7 +1739,7 @@ var KS = (function () {
       by[p.section].push(p);
     });
     return sections.map(function (sec) {
-      var ps = by[sec], keep = ps.slice(0, Math.max(0, KEY_CONTROLS - shown)), rest = ps.slice(keep.length);
+      var ps = by[sec], keep = ps.slice(0, Math.max(0, (S.module === 'k.loop' ? 99 : KEY_CONTROLS) - shown)), rest = ps.slice(keep.length);   // the Looper page shows everything, as approved
       if (rest.length < 2) { keep = ps; rest = []; }   // one setting isn't worth a fold
       shown += keep.length;
       var title = sec === 'Character' && S.params['reverb.type'] ? fmt('reverb.type') : sec;
@@ -1695,7 +1757,7 @@ var KS = (function () {
     var mod = S.module, m = S.modules.filter(function (x) { return x.id === mod; })[0] || { title: mod };
     var list = paramsOf(mod), extra = '', pre = '';
     var hasOn = onp(mod);
-    var right = hasOn ? '<label class="onToggle">On<input type="checkbox" data-toggle="' + hasOn + '"' + (on(hasOn) ? ' checked' : '') + '></label>' : '<span style="width:44px"></span>';
+    var right = mod === 'k.loop' ? '<button type="button" class="tbtn" data-loop="undo">UNDO</button>' : hasOn ? '<label class="onToggle">On<input type="checkbox" data-toggle="' + hasOn + '"' + (on(hasOn) ? ' checked' : '') + '></label>' : '<span style="width:44px"></span>';
 
     if (mod === 'drive') {
       // the voice being edited is the voice playing; its settings show below
@@ -2050,7 +2112,7 @@ var KS = (function () {
     lastScreenKey = key;
     if (S.sel) sheet();
     else if (S.save) saveSheet();
-    else if (S.guide) guideSheet();
+    else if (S.guide) (kud() ? kudGuideSheet() : guideSheet());
     else if (S.moveSel) moveSheet();
     strip();
   }
@@ -2071,6 +2133,12 @@ var KS = (function () {
         if (bar) bar.style.width = (pi.v * 100) + '%';
         if (pct) pct.textContent = pi.text;
         if (pn && pn.textContent !== pi.name) queueRender(true);
+      }
+      if (kud() && S.loopMode) {
+        var lk = loopKey();
+        if (lk !== S.loopKeyWas) { S.loopKeyWas = lk; queueRender(true); }
+        var lb = document.getElementById('loopBar'), ln = loopNow(); if (lb) lb.style.width = Math.round((ln.p || 0) * 100) + '%';
+        var li2 = document.getElementById('loopInfo'); if (li2) { var lt = loopInfoText(ln); if (li2.textContent !== lt) li2.textContent = lt; }
       }
       var droneTile = document.querySelector('[data-stomp="D"] .st');
       var want = m.drone ? 'HOLDING' + (m.drone > 1 ? ' ' + m.drone : '') : 'READY';
@@ -2193,6 +2261,7 @@ var KS = (function () {
     if (d.rig) { S.rigPage = d.rig; return go('rigsub'); }
     if (d.mv) { if (S.moveDraft) { S.moveDraft[d.mv] = +d.v; moveSheet(); } return; }
     if (d.mvstep) return moveStep(d.mvstep, +d.d);
+    if (d.loop) { send({ t: 'loop', op: d.loop }); return; }
     if (d.fold) { S.fold = S.fold || {}; S.fold[d.fold] = !S.fold[d.fold]; return render(true); }
     if (d.stomp) {
       // show the change at once; Keystone's answer confirms it
@@ -2234,7 +2303,8 @@ var KS = (function () {
     var i2 = d.i != null ? +d.i : -1;
     switch (d.act) {
       case 'saveOpen': S.sel = null; S.guide = false; S.save = { step: 'menu' }; saveSheet(); break;
-      case 'guide': S.sel = null; S.save = null; S.guide = !S.guide; if (S.guide) guideSheet(); else sheetEl.hidden = true; break;
+      case 'guide': S.sel = null; S.save = null; S.guide = !S.guide; if (S.guide) (kud() ? kudGuideSheet() : guideSheet()); else sheetEl.hidden = true; break;
+      case 'loopMode': send({ t: 'loopMode', on: !S.loopMode }); S.loopMode = !S.loopMode; render(true); break;
       case 'guideClose': S.guide = false; sheetEl.hidden = true; break;
       case 'moveDone': if (S.moveSel && S.moveDraft) send({ t: 'move', op: 'set', id: S.moveSel, m: S.moveDraft }); moveClose(); break;
       case 'moveClear': if (S.moveSel) send({ t: 'move', op: 'clear', id: S.moveSel }); moveClose(); break;

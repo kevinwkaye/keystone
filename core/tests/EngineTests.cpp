@@ -3552,6 +3552,92 @@ static void testMovementAndMorph()
     { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
 }
 
+// 0.6.26: Kuddle's looper
+static void testLooper()
+{
+    std::printf ("Kuddle's looper\n");
+    auto silence = [] (double secs) { return std::vector<float> ((size_t) (secs * kSr), 0.0f); };
+    auto level = [] (const std::vector<float>& v, double from = 0.25) { const size_t a = (size_t) (v.size() * from); return rms (v.data() + a, v.size() - a); };
+    auto crossings = [] (const std::vector<float>& v) { int c = 0; for (size_t i = 1; i < v.size(); ++i) if ((v[i - 1] < 0) != (v[i] < 0)) ++c; return c; };
+    using L = Engine::Loop;
+    Engine e; e.prepare (kSr, 64);
+    e.setRig (1);
+    e.setParam (P::KTapeHiss, 0); e.setParam (P::KGate, -90); e.setParam (P::KLoopWear, 0); e.setParam (P::KLoopBpm, 120);
+    render (e, silence (0.3));
+    const double dry = level (render (e, sine (220, 1.0, 0.2)));
+    e.loop (L::RecDub);
+    render (e, sine (220, 1.0, 0.2));
+    e.loop (L::RecDub);   // closes it: it plays
+    render (e, silence (0.02));
+    const auto played = render (e, silence (1.0));
+    const double loopLvl = level (played);
+    CHECK (std::fabs (20 * std::log10 (loopLvl / dry)) < 1.5, "A, play a second, A again: the loop plays back at your level (%.1f dB from what you played)", 20 * std::log10 (loopLvl / dry));
+    CHECK (std::abs (crossings (played) - 440) < 30, "at its own pitch (%d crossings a second, mark 440)", crossings (played));
+    auto li = e.loopInfo();
+    CHECK (li.state == 2 && std::fabs (li.seconds - 1.0f) < 0.02f && li.layers == 1, "one layer, a second long, playing (state %d, %.2f s)", li.state, li.seconds);
+    e.loop (L::PlayStop);
+    const double stopped = level (render (e, silence (0.5)));
+    CHECK (stopped < loopLvl * 0.05, "B stops it (%.1f dB down)", 20 * std::log10 (stopped / loopLvl + 1e-9));
+    e.loop (L::PlayStop);
+    e.setParam (P::KLoopD, 0);
+    e.loop (L::DJob);
+    const auto half = render (e, silence (1.0));
+    const int hc = crossings (std::vector<float> (half.begin() + 4800, half.end()));
+    CHECK (std::abs (hc / 0.9 - 220) < 25, "D at half speed drops it an octave (%.0f crossings a second, mark 220)", hc / 0.9);
+    e.loop (L::DJob);
+    e.loop (L::RecDub);   // overdub a fifth on top
+    render (e, sine (330, 1.0, 0.2));
+    e.loop (L::RecDub);
+    render (e, silence (0.05));
+    CHECK (e.loopInfo().layers == 2, "an overdub is a second layer (%d)", e.loopInfo().layers);
+    e.loop (L::Undo);
+    render (e, silence (0.05));
+    CHECK (e.loopInfo().layers == 1, "hold A takes it back off (%d layer)", e.loopInfo().layers);
+    e.loop (L::Clear);
+    render (e, silence (0.05));
+    CHECK (e.loopInfo().state == 0 && level (render (e, silence (0.5))) < loopLvl * 0.05, "hold D clears it");
+    // Catch: play two seconds, then C takes the last bar (120 BPM: 2 s) without pressing record
+    e.setParam (P::KLoopCatch, 0);
+    render (e, sine (110, 2.5, 0.2));
+    e.loop (L::Catch);
+    render (e, silence (0.02));
+    li = e.loopInfo();
+    CHECK (li.state == 2 && std::fabs (li.seconds - 2.0f) < 0.02f, "C catches the last bar you played: %.2f s (mark 2.00 at 120 BPM)", li.seconds);
+    CHECK (level (render (e, silence (1.0))) > dry * 0.5, "and plays it straight away");
+    // Wear: many passes later the loop is duller and quieter, never louder
+    e.setParam (P::KLoopWear, 1.0f);
+    const double fresh = level (render (e, silence (2.0)), 0);
+    render (e, silence (30.0));
+    const double worn = level (render (e, silence (2.0)), 0);
+    CHECK (worn < fresh && worn > fresh * 0.05, "Wear ages it pass by pass (%.1f dB after 15 passes)", 20 * std::log10 (worn / fresh));
+
+    // the controller: Loop mode on the feet, and the loop saved with its Kuddle preset
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_loop";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    {
+        Engine e2; e2.prepare (kSr, 64);
+        Controller c (e2, dir.string(), (dir / "caps").string());
+        c.load();
+        c.setRig (1);
+        c.footswitchCombo (1, true, 10.0); c.footswitchCombo (1, false, 10.1);
+        CHECK (c.loopMode(), "tap C and D together: Loop mode");
+        c.footswitchPress (0, 11.0); c.footswitchRelease (0, 11.1);   // A: record
+        render (e2, sine (220, 1.0, 0.2));
+        c.footswitchPress (0, 12.0); c.footswitchRelease (0, 12.1);   // A: play
+        render (e2, silence (0.1));
+        CHECK (e2.loopInfo().state == 2, "A, play, A: the loop plays (state %d)", e2.loopInfo().state);
+        c.stepSong (1);   // the next Kuddle preset
+        render (e2, silence (0.05));
+        CHECK (e2.loopInfo().state == 0, "the next preset has no loop of its own");
+        c.stepSong (-1);
+        render (e2, silence (0.05));
+        CHECK (e2.loopInfo().state == 4 && std::fabs (e2.loopInfo().seconds - 1.0f) < 0.05f, "back on the first, its loop is waiting, stopped (%.2f s)", e2.loopInfo().seconds);
+        c.footswitchCombo (1, true, 20.0); c.tick (21.2); c.footswitchCombo (1, false, 21.3);
+        CHECK (c.loopMode(), "holding C and D is still Keep: Loop mode stays as it was");
+    }
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);   // unbuffered (Windows has no line buffering), so a crash shows where it was
@@ -3574,6 +3660,7 @@ int main (int argc, char** argv)
         testDelayLimits();
         testTempo();
         testRoomEq();
+        testLooper();
         testMovementAndMorph();
         testBitrotSynth();
         testGloss();

@@ -22,6 +22,7 @@
 #include <map>
 #include <sstream>
 #include <cstdio>
+#include <cstring>
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
@@ -134,6 +135,10 @@ struct Controller::State
     float usualDb = -18.0f, digNow = 0.0f, morphLast = -2.0f;
     // Room EQ (0.6.25): each room's bands, by room.pick
     json rooms = json::array();
+    // Kuddle's looper (0.6.26): Loop mode on the feet, and which loop is safely on the card
+    bool kudLoop = false;
+    double loopSwapAt = -10, loopSavedAt = 0;
+    int loopSaved = 0;
 };
 
 static bool isGlobal (int i) { return (paramTable()[i].flags & Global) != 0; }
@@ -151,6 +156,57 @@ static float between (int i, float a, float b, float x)
     return a + (b - a) * x;
 }
 static const P kRoomBands[] = { P::RoomLowCut, P::RoomBass, P::RoomMud, P::RoomMudHz, P::RoomBite, P::RoomTop };
+
+// Kuddle's loops on the card: 32-bit float mono .wav, one per preset (0.6.26)
+static bool writeLoopWav (const std::filesystem::path& file, const std::vector<float>& x, int rate)
+{
+    std::error_code ec;
+    std::filesystem::create_directories (file.parent_path(), ec);
+    const auto tmp = file.string() + ".part";
+    {
+        std::ofstream f (tmp, std::ios::binary);
+        if (! f) return false;
+        auto u32 = [&] (uint32_t v) { f.write (reinterpret_cast<const char*> (&v), 4); };
+        auto u16 = [&] (uint16_t v) { f.write (reinterpret_cast<const char*> (&v), 2); };
+        const uint32_t bytes = (uint32_t) (x.size() * 4);
+        f.write ("RIFF", 4); u32 (36 + bytes); f.write ("WAVE", 4);
+        f.write ("fmt ", 4); u32 (16); u16 (3); u16 (1); u32 ((uint32_t) rate); u32 ((uint32_t) rate * 4); u16 (4); u16 (32);
+        f.write ("data", 4); u32 (bytes);
+        f.write (reinterpret_cast<const char*> (x.data()), bytes);
+        if (! f) return false;
+    }
+    std::filesystem::rename (tmp, file, ec);
+    return ! ec;
+}
+static std::vector<float> readLoopWav (const std::filesystem::path& file)
+{
+    std::vector<float> out;
+    std::ifstream f (file, std::ios::binary);
+    if (! f) return out;
+    char id[4]; uint32_t size = 0;
+    f.read (id, 4); f.read (reinterpret_cast<char*> (&size), 4); f.read (id, 4);
+    if (std::string (id, 4) != "WAVE") return out;
+    uint16_t format = 0, bits = 0, chans = 0;
+    while (f.read (id, 4) && f.read (reinterpret_cast<char*> (&size), 4))
+    {
+        const std::string chunk (id, 4);
+        if (chunk == "fmt ")
+        {
+            std::vector<char> b (size);
+            f.read (b.data(), size);
+            if (size >= 16) { std::memcpy (&format, b.data(), 2); std::memcpy (&chans, b.data() + 2, 2); std::memcpy (&bits, b.data() + 14, 2); }
+        }
+        else if (chunk == "data")
+        {
+            if (format != 3 || bits != 32 || chans != 1) return out;
+            out.resize (size / 4);
+            f.read (reinterpret_cast<char*> (out.data()), (std::streamsize) (out.size() * 4));
+            return out;
+        }
+        else f.seekg (size + (size & 1), std::ios::cur);
+    }
+    return out;
+}
 
 // what Morph moves in this song: [id, heel, toe] for each control that differs
 static json morphList (const json& morph)
@@ -498,6 +554,7 @@ void Controller::load()
     mark ("Song: " + songLabel (s->current));   // the context for the first take
     if (startRig == 1) setRig (1, false);   // the last rig used
     syncPairs();
+    loadLoop();   // Kuddle's preset's loop, ready for when Kuddle plays
 
     // the updater waits for this to say the new version started
     const auto now = std::chrono::duration_cast<std::chrono::seconds> (std::chrono::system_clock::now().time_since_epoch()).count();
@@ -606,6 +663,7 @@ void Controller::setRig (int r, bool announce)
     r = r == 1 ? 1 : 0;
     if (s->kal) setKaleidoscope (false, false);   // picking a rig puts Kaleidoscope away
     if (r == s->rig) { if (announce) { queueState(); queueToast (r == 1 ? "KUDDLE" : "KEYSTONE"); } return; }
+    if (s->rig == 1) saveLoop (true);         // Kuddle's loop is safe before Kuddle rests
     saveSetlist();                           // the resting rig's list as it was
     std::swap (s->songs, s->other);
     std::swap (s->current, s->otherCurrent);
@@ -636,7 +694,10 @@ void Controller::applySong (int i, bool keepGoing)
 {
     if (s->songs.empty()) return;
     i = std::clamp (i, 0, songCount() - 1);
+    const bool newKudPreset = s->rig == 1 && i != s->current;
+    if (newKudPreset) saveLoop (true);   // the loop goes with the preset it was made in
     s->current = i;
+    if (newKudPreset) loadLoop();
     // Movement starts again from the top of the new part, Morph from its heel sound
     s->driven.clear();
     s->moveSmooth.clear();
@@ -945,6 +1006,7 @@ void Controller::tick (double now)
     }
     watchTick();
     driveTick();
+    if (s->rig == 1 && steadyNow() - s->loopSavedAt > 5.0) saveLoop (false);   // a new loop reaches the card within seconds
     if (s->listenFinished.exchange (false))
     {
         std::string folder, err;
@@ -1339,8 +1401,22 @@ void Controller::onFootswitch (int sw, int ev)
     if (s->rig == 1)
     {
         // Kuddle: tap A Mute, B Auto wah, C Room, D Tape. Hold A previous preset, B next,
-        // C tuner, D squeeze while held. Hold C and D: Keep. No banks, no modes.
-        if (ev == E::ComboHoldCD) { keep(); return; }
+        // C tuner, D squeeze while held. Hold C and D: Keep.
+        // Tap C and D together: Loop mode (0.6.26), the same move as Song mode in Keystone. A
+        // hold of C and D that follows is Keep, so the swap it made on the way is put back.
+        if (ev == E::ComboCD) { s->kudLoop = ! s->kudLoop; s->loopSwapAt = now(); queueToast (s->kudLoop ? "LOOP MODE" : "KUDDLE"); queueState(); return; }
+        if (ev == E::ComboHoldCD) { if (now() - s->loopSwapAt < 1.6) s->kudLoop = ! s->kudLoop; keep(); queueState(); return; }
+        if (s->kudLoop)
+        {
+            // A record and overdub, B play and stop, C Catch: on the press, so they land where your
+            // foot does. Tap D half speed, reverse or tape stop. Hold A undo, hold D clear.
+            if (tuning) { if (ev == E::Tap) { engine.action (Action::TunerOff); queueState(); } return; }
+            if (ev == E::Down && sw <= 2) loopAction (sw == 0 ? "rec" : sw == 1 ? "play" : "catch");
+            else if (ev == E::Tap && sw == 3) loopAction ("d");
+            else if (ev == E::HoldStart && sw == 0) loopAction ("undo");
+            else if (ev == E::HoldStart && sw == 3) loopAction ("clear");
+            return;
+        }
         if (ev == E::Tap)
         {
             if (tuning) { engine.action (Action::TunerOff); queueState(); return; }
@@ -1699,6 +1775,7 @@ std::string Controller::stateJson() const
                      { "installed", ids }, { "gigLock", s->gigLock } };
     }
     j["edited"] = edited();
+    j["loopMode"] = s->kudLoop;
     if (! s->songs.empty())
     {
         const auto& song = s->songs[(size_t) s->current];
@@ -2355,6 +2432,78 @@ std::string Controller::takesJson() const
 }
 
 // ---------------------------------------------------------------------------------------
+// Kuddle's looper (0.6.26)
+// ---------------------------------------------------------------------------------------
+// the footswitches and the phone both come through here; the toast says what happens
+bool Controller::loopMode() const { return s->kudLoop; }
+
+void Controller::loopAction (const std::string& op)
+{
+    const auto li = engine.loopInfo();
+    using L = Engine::Loop;
+    static const char* dNames[] = { "HALF SPEED", "REVERSE", "TAPE STOP" };
+    const int dDoes = std::clamp ((int) std::lround (value (P::KLoopD)), 0, 2);
+    if (op == "rec")
+    {
+        engine.loop (L::RecDub);
+        queueToast (li.state == 0 ? "RECORDING" : li.state == 1 || li.state == 3 ? "PLAYING" : "OVERDUB");
+    }
+    else if (op == "play")
+    {
+        if (li.state == 0) { queueToast ("NO LOOP YET"); return; }
+        engine.loop (L::PlayStop);
+        queueToast (li.state == 4 ? "PLAYING" : li.state == 1 ? "PLAYING" : "STOPPED");
+    }
+    else if (op == "catch")
+    {
+        static const char* bars[] = { "CAUGHT 1 BAR", "CAUGHT 2 BARS", "CAUGHT 4 BARS" };
+        engine.loop (L::Catch);
+        queueToast (bars[std::clamp ((int) std::lround (value (P::KLoopCatch)), 0, 2)]);
+    }
+    else if (op == "d") { engine.loop (L::DJob); queueToast (std::string (dNames[dDoes]) + (li.dOn ? " OFF" : "")); }
+    else if (op == "undo") { engine.loop (L::Undo); queueToast ("UNDO"); }
+    else if (op == "clear") { engine.loop (L::Clear); queueToast ("LOOP CLEARED"); }
+    else return;
+    if (s->rig == 1) mark ("Loop: " + op);
+}
+
+std::string Controller::loopPath (bool kuddleNow) const
+{
+    const auto& list = kuddleNow ? s->songs : s->other;
+    const int i = kuddleNow ? s->current : s->otherCurrent;
+    if (list.empty() || i < 0 || i >= (int) list.size()) return {};
+    std::string name;
+    for (char c : list[(size_t) i].name) name += std::isalnum ((unsigned char) c) || c == ' ' || c == '-' ? c : '_';
+    return (toPath (dataDir) / "Loops" / (name + ".wav")).string();
+}
+
+// Kuddle's loop to the card, if it changed and the preset keeps its loop. force: right now
+void Controller::saveLoop (bool force)
+{
+    s->loopSavedAt = steadyNow();
+    const auto li = engine.loopInfo();
+    if (li.changes == s->loopSaved || value (P::KLoopSave) < 0.5f) return;
+    const auto file = loopPath (s->rig == 1);
+    if (file.empty()) return;
+    std::vector<float> audio;
+    if (! engine.loopCopy (audio)) { if (force && onLog) onLog ("Looper: still recording, the loop wasn't saved"); return; }
+    std::error_code ec;
+    if (audio.empty()) std::filesystem::remove (file, ec);
+    else if (! writeLoopWav (file, audio, (int) engine.sampleRate()) && onLog) onLog ("Looper: couldn't save " + file);
+    s->loopSaved = li.changes;
+}
+
+// the preset's own loop, or none
+void Controller::loadLoop()
+{
+    const auto file = loopPath (s->rig == 1);
+    std::vector<float> audio;
+    if (! file.empty() && std::filesystem::exists (file)) audio = readLoopWav (file);
+    engine.loopLoad (audio);
+    s->loopSaved = engine.loopInfo().changes;   // loading isn't a change to save
+}
+
+// ---------------------------------------------------------------------------------------
 // Movement and Morph (0.6.25)
 // ---------------------------------------------------------------------------------------
 // Movement: a control moves by itself, saved with the song or part. Ramp goes from a to b
@@ -2568,6 +2717,11 @@ std::string Controller::meterJson (float cpuLoad, int bufferSize, double sampleR
     }
     if (m.morphActive) { j["jobName"] = "Morph"; j["morph"] = std::round (m.morph * 1000) / 1000; j["jobv"] = std::max (0.0f, std::round (m.morph * 1000) / 1000); j["jobOn"] = m.morph >= 0.0f; }
     j["dig"] = std::round (s->digNow * 100) / 100;
+    if (m.rig == 1)
+    {
+        const auto li = engine.loopInfo();
+        j["loop"] = { { "st", li.state }, { "s", std::round (li.seconds * 10) / 10 }, { "p", std::round (li.position * 1000) / 1000 }, { "layers", li.layers }, { "d", li.dOn } };
+    }
     if (s->watchSplit && (s->watchLive || s->watchGliding)) { j["jobv"] = std::round (s->watchNow * 1000) / 1000; j["jobOn"] = true; }
     j["watch"] = { { "on", watchConnected() }, { "live", s->watchLive }, { "motion", (int) std::lround (value (P::WatchMotion)) } };
     j["rig"] = m.rig;
@@ -2662,6 +2816,8 @@ void Controller::handleMessageInner (const std::string& line, const std::functio
     else if (t == "default") reply (defaultMessage (line));
     else if (t == "move") reply (moveMessage (line));
     else if (t == "morph") reply (morphMessage (line));
+    else if (t == "loop") { if (s->rig == 1) loopAction (m.value ("op", std::string())); }
+    else if (t == "loopMode") { if (s->rig == 1) { s->kudLoop = m.value ("on", ! s->kudLoop); queueToast (s->kudLoop ? "LOOP MODE" : "KUDDLE"); queueState(); } }
     else if (t == "takeInfo" || t == "listenList" || t == "listenGet" || t == "listenUse") reply (listenMessage (line));
     else if (t == "listen")
     {

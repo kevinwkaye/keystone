@@ -343,7 +343,20 @@ struct ParamInfo
     P(RoomMud,        "room.mud",        "Mud",           "room",    "EQ",             Flip,   -12,  6,    0,    "dB", "",   Global) \
     P(RoomBite,       "room.bite",       "Bite",          "room",    "EQ",             Flip,   -6,   6,    0,    "dB", "",   Global) \
     P(RoomTop,        "room.top",        "Top",           "room",    "EQ",             Flip,   -12,  6,    0,    "dB", "",   Global) \
-    P(RoomMudHz,      "room.mudHz",      "Mud at",        "room",    "EQ",             Flip,   150,  500,  250,  "Hz", "",   Global | Log)
+    P(RoomMudHz,      "room.mudHz",      "Mud at",        "room",    "EQ",             Flip,   150,  500,  250,  "Hz", "",   Global | Log) \
+    /* ---- Kuddle's looper (0.6.26): saved with each Kuddle preset ---- */ \
+    P(KLoopCatch,     "kloop.catch",     "C grabs the last","k.loop", "Catch",          Choice, 0,    2,    1,    "",   "1 bar|2 bars|4 bars", Kuddle) \
+    P(KLoopBpm,       "kloop.bpm",       "Tempo",         "k.loop",  "Catch",          Flip,   40,   240,  90,   "BPM","",   Kuddle) \
+    P(KLoopSpeed,     "kloop.speed",     "Speed",         "k.loop",  "Speed and direction", Choice, 0, 3,    1,    "",   "1/2|1|2|Free", Kuddle) \
+    P(KLoopFree,      "kloop.free",      "Free speed",    "k.loop",  "Speed and direction", Flip, 0.25f, 2,  1,    "x",  "",   Kuddle) \
+    P(KLoopD,         "kloop.dDoes",     "D does",        "k.loop",  "Speed and direction", Choice, 0, 2,    0,    "",   "Half speed|Reverse|Tape stop", Kuddle) \
+    P(KLoopWear,      "kloop.wear",      "Wear",          "k.loop",  "Changing the loop", Flip,   0,    1,    0.3f, "%",  "",   Kuddle) \
+    P(KLoopDropper,   "kloop.dropper",   "Dropper",       "k.loop",  "Changing the loop", Flip,   0,    1,    0,    "%",  "",   Kuddle) \
+    P(KLoopScramble,  "kloop.scramble",  "Scrambler",     "k.loop",  "Changing the loop", Flip,   0,    1,    0,    "%",  "",   Kuddle) \
+    P(KLoopLevel,     "kloop.level",     "Loop level",    "k.loop",  "Changing the loop", Flip,   -24,  6,    0,    "dB", "",   Kuddle) \
+    P(KLoopMelt,      "kloop.melt",      "Melt pedal works the loop", "k.loop", "Options", Toggle, 0,   1,    1,    "",   "",   Kuddle) \
+    P(KLoopAdd,       "kloop.additive",  "Additive: record changes into the loop", "k.loop", "Options", Toggle, 0, 1, 0, "", "", Kuddle) \
+    P(KLoopSave,      "kloop.save",      "Save the loop with this preset", "k.loop", "Options", Toggle, 0, 1, 1, "", "", Kuddle)
 // clang-format on
 
 enum class P : int

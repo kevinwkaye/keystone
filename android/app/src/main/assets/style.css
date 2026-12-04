@@ -415,3 +415,8 @@ body.kuddle .chip, body.kuddle .rtile { background: var(--card); }
 .outs { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; }
 .outs .row { padding: 0 8px 0 12px; }
 .outs .te .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 0.6.26: Kuddle's looper */
+.loopcard { gap: 8px; padding: 12px; }
+.loopbar { position: relative; display: block; height: 30px; border-radius: 6px; background: var(--bg); overflow: hidden; }
+.loopbar span { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(242, 140, 40, 0.25); border-right: 2px solid #F28C28; }

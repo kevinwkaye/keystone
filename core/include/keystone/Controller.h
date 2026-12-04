@@ -171,6 +171,7 @@ public:
     // {"t":"captureShort","file":"x.nam","name":"SVT"} (an empty name clears it).
     std::string captureShortName() const;
     void setCaptureShort (const std::string& file, const std::string& name);
+    bool loopMode() const;
     void watchWristForTests (float w, float x, float y, float z) { const float q[4] = { w, x, y, z }; watchWrist (q); }
     void notify (const std::string& text) { queueToast (text); }
     std::string lastToast() const { return toast; }
@@ -194,6 +195,10 @@ private:
     void driveTick();   // Movement and Morph (0.6.25): move the controls they own
     std::string moveMessage (const std::string& line);
     std::string morphMessage (const std::string& line);
+    void loopAction (const std::string& op);   // Kuddle's looper (0.6.26): rec, play, catch, d, undo, clear
+    std::string loopPath (bool kuddleNow) const;
+    void saveLoop (bool force);
+    void loadLoop();
     void loadPedal (const std::string& id);   // Kaleidoscope: "" puts it away
     std::string kalParamsJson() const;
     void handleMessageInner (const std::string& line, const std::function<void (const std::string&)>& reply);

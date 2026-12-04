@@ -112,6 +112,14 @@ public:
     bool morphing() const;
     float morphPosition() const { return morphPos.load(); }
     void setMorph (float pos01) { morphPos.store (pos01 < 0.0f ? -1.0f : std::min (1.0f, pos01)); }
+    // Kuddle's looper (0.6.26): commands from the footswitches and the phone, and its loop
+    // for saving and loading with a preset
+    enum class Loop { RecDub = 1, PlayStop = 2, Catch = 4, DJob = 8, Clear = 16, Undo = 32 };
+    void loop (Loop cmd);
+    struct LoopInfo { int state = 0; float seconds = 0, position = 0; int layers = 0; bool dOn = false; int changes = 0; };
+    LoopInfo loopInfo() const;
+    bool loopCopy (std::vector<float>& out) const;
+    void loopLoad (const std::vector<float>& audio);
 
     // ---- the two rigs: Keystone (band) and Kuddle (home), both loaded ----
     // Switching crossfades in 50 ms. Keystone stops hearing the bass while Kuddle plays,
