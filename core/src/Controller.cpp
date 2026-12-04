@@ -1639,6 +1639,7 @@ std::string Controller::stateJson() const
     j["namAvailable"] = Engine::namAvailable();
     j["keeperLive"] = keeperLiveTag ? keeperLiveTag() : false;
     j["wifi"] = { { "on", s->wifiOn }, { "ssid", s->wifiSsid }, { "pass", s->wifiPass }, { "status", wifiStatus ? wifiStatus() : std::string() }, { "can", (bool) onWifi } };
+    j["powerCan"] = (bool) onPower;
     j["footswitch"] = footswitchStatus ? footswitchStatus() : std::string();
     j["audio"] = audioStatus ? audioStatus() : std::string();
     j["version"] = kVersion;
@@ -2501,6 +2502,17 @@ void Controller::handleMessageInner (const std::string& line, const std::functio
     }
     else if (t == "state") reply (stateJson());
     else if (t == "restartAudio") { if (onRestartAudio) onRestartAudio(); queueToast ("RESTARTING AUDIO"); }
+    else if (t == "power")
+    {
+        // from the Rig page (0.6.21): the phone has already asked you to tap twice
+        const std::string op = m.value ("op", std::string());
+        if (onPower && (op == "reboot" || op == "off"))
+        {
+            if (onLog) onLog (op == "reboot" ? "Restart the Pi, asked for from the phone" : "Shut down the Pi, asked for from the phone");
+            queueToast (op == "reboot" ? "RESTARTING" : "SHUTTING DOWN");
+            onPower (op);
+        }
+    }
     else if (t == "bufferFind") { if (onBufferFind) { onBufferFind (true); queueToast ("FINDING THE BEST BUFFER"); } else queueToast ("NOT ON THIS DEVICE"); }
     else if (t == "bufferStop") { if (onBufferFind) onBufferFind (false); }
     else if (t == "asioPanel") { if (onAsioPanel) onAsioPanel(); queueToast ("ASIO PANEL ON THE LAPTOP"); }

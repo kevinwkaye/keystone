@@ -66,6 +66,8 @@ public:
     std::function<int()> lastKeepNumber;
     std::function<void (const std::string&)> onLog;
     std::function<void()> onRestartAudio;
+    // restart ("reboot") or shut down ("off") the computer Keystone runs on (0.6.21, the Pi only)
+    std::function<void (const std::string& what)> onPower;
     std::function<void (bool start)> onBufferFind;   // Find the best buffer, or stop
     std::function<std::string()> bufferFinder;        // its progress as JSON, empty when idle
     std::function<void()> onAsioPanel;   // opens the ASIO driver's own settings on the laptop

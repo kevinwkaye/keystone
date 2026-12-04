@@ -311,6 +311,16 @@ public:
         housekeeping->startThread (Thread::Priority::low);
 
         controller->onRestartAudio = [this] { Logger::writeToLog ("Audio: restart asked for"); audio->restart(); };
+       #if JUCE_LINUX
+        if (File ("/etc/systemd/system/keystone-power.path").existsAsFile())
+            controller->onPower = [this] (const std::string& what)
+            {
+                Logger::writeToLog (what == "reboot" ? "Power: restarting the Pi" : "Power: shutting the Pi down");
+                // a moment for the toast to reach the phone before the network goes
+                const String w (what);
+                Timer::callAfterDelay (600, [this, w] { askPower (w); });
+            };
+       #endif
         controller->onBufferFind = [this] (bool start)
         {
             // the link thread asks; the finder lives on the message thread with the audio
@@ -1085,14 +1095,7 @@ private:
         {
             Logger::writeToLog ("Service button: shutting the Pi down");
             controller->notify ("SHUTTING DOWN");
-            flush();
-           #if JUCE_LINUX
-            // keystone-power.path sees this and powers the Pi off as root (pi/keystone-power.sh)
-            DynamicObject::Ptr p (new DynamicObject());
-            p->setProperty ("do", "off");
-            p->setProperty ("at", Time::currentTimeMillis());
-            home.getChildFile ("power.json").replaceWithText (JSON::toString (var (p.get())));
-           #endif
+            askPower ("off");
         }
         else if (action == SB::Action::WifiReset)
         {
@@ -1101,6 +1104,21 @@ private:
             controller->handleMessage (R"({"t":"wifi","on":false})", [] (const std::string&) {});
             controller->notify ("BACK ON YOUR HOTSPOT");
         }
+    }
+
+    // keystone-power.path sees power.json and shuts the Pi down or restarts it as root
+    // (pi/keystone-power.sh). Everything's saved first.
+    void askPower (const String& what)
+    {
+        flush();
+       #if JUCE_LINUX
+        DynamicObject::Ptr p (new DynamicObject());
+        p->setProperty ("do", what);
+        p->setProperty ("at", Time::currentTimeMillis());
+        home.getChildFile ("power.json").replaceWithText (JSON::toString (var (p.get())));
+       #else
+        ignoreUnused (what);
+       #endif
     }
 
     void stopWifi()

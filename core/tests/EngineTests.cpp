@@ -3164,6 +3164,30 @@ static void testHoldJobs()
     { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
 }
 
+// Restart or shut down the Pi from the phone (0.6.21)
+static void testPowerFromPhone()
+{
+    std::printf ("\nRestart the Pi from the phone\n");
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_power";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    Engine e; e.prepare (kSr, 128);
+    Controller c (e, dir.string(), (dir / "caps").string());
+    c.load();
+    auto ask = [&] (const std::string& line) { c.handleMessage (line, [] (const std::string&) {}); };
+    CHECK (nlohmann::json::parse (c.stateJson()).value ("powerCan", true) == false, "no power buttons where Keystone can't do it (the laptop)");
+    std::string asked;
+    c.onPower = [&] (const std::string& w) { asked = w; };
+    CHECK (nlohmann::json::parse (c.stateJson()).value ("powerCan", false), "on the Pi the phone shows them");
+    ask (R"({"t":"power","op":"reboot"})");
+    CHECK (asked == "reboot", "Restart asks for a restart");
+    ask (R"({"t":"power","op":"off"})");
+    CHECK (asked == "off", "Shut down asks for a shut down");
+    asked.clear();
+    ask (R"({"t":"power","op":"format"})");
+    CHECK (asked.empty(), "anything else does nothing");
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
 static void testPedalLights()
 {
     std::printf ("\nPedal lights\n");
@@ -3380,6 +3404,7 @@ int main (int argc, char** argv)
         testTuner();
         testHevEyes();
         testPedalLights();
+        testPowerFromPhone();
         testHoldJobs();
         testFloorController();
         testFloorScreen();

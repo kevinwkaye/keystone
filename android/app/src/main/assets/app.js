@@ -59,7 +59,7 @@ var KS = (function () {
         S.values = m.values; S.songs = m.songs; S.parts = m.parts || []; S.current = m.current; S.edited = m.edited;
         S.bank = m.bank || 0; S.maxEntries = m.maxEntries || 40; S.rig = m.rig || 0; S.footMode = m.footMode || 0; S.tapping = !!m.tapping;
         S.maxSongs = m.maxSongs; S.captures = m.captures || []; S.capture = m.capture; S.captureFile = m.captureFile; S.spaces = m.spaces || []; S.space = m.space || ''; S.spaceFile = m.spaceFile || '';
-        S.namAvailable = m.namAvailable; S.footswitch = m.footswitch; S.audio = m.audio; S.keeperLive = m.keeperLive; S.wifi = m.wifi || null;
+        S.namAvailable = m.namAvailable; S.footswitch = m.footswitch; S.audio = m.audio; S.keeperLive = m.keeperLive; S.wifi = m.wifi || null; S.powerCan = !!m.powerCan;
         S.kal = m.kal || { on: false, loaded: '', pick: 0, installed: [], gigLock: false };
         if (!S.kal.loaded) { S.kalParams = []; S.kalId = ''; }
         else if (S.kal.loaded !== S.kalId) send({ t: 'kalParams' });
@@ -442,6 +442,20 @@ var KS = (function () {
   var ICON_PAUSE = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="2" width="3.5" height="12" fill="currentColor"/><rect x="9.5" y="2" width="3.5" height="12" fill="currentColor"/></svg>';
 
   // ---- Keystone's own Wi-Fi: the phone joins the rig's network, no hotspot needed
+  // restart or shut down the Pi (0.6.21): two taps, so a stray one mid-set does nothing
+  function powerCard() {
+    if (!S.powerCan) return '';
+    var arm = S.powerArm && S.powerArm.until > Date.now() ? S.powerArm.op : '';
+    var btn = function (op, label, sure) {
+      return '<button type="button" class="wide' + (arm === op ? ' go' : '') + '" data-act="power" data-op="' + op + '">' + (arm === op ? sure : label) + '</button>';
+    };
+    return '<section class="card" style="gap:8px"><h2 class="label">The Pi</h2>' +
+      '<div class="pair">' + btn('reboot', 'Restart', 'Tap again to restart') + btn('off', 'Shut down', 'Tap again to shut down') + '</div>' +
+      '<span class="small">' + (arm === 'reboot' ? 'Keystone saves everything, then the Pi restarts. The phone finds it again in about a minute.'
+        : arm === 'off' ? 'Keystone saves everything, then the Pi shuts down. Wait for the red light before you unplug it.'
+        : 'Restart fixes most things Restart audio doesn\'t. Shut down before you unplug.') + '</span></section>';
+  }
+
   function wifiCard() {
     var w = S.wifi;
     if (!w || !w.can) return '';
@@ -838,6 +852,7 @@ var KS = (function () {
       '<div class="pair"><button type="button" class="wide" data-act="restartAudio">Restart audio</button><button type="button" class="wide" data-act="light">' + (Math.round(val('output.quality')) === 2 ? 'Effects full' : 'Effects light') + '</button></div>' +
       '<section class="card"><h2 class="label">Kaleidoscope</h2>' + gigLockRow() + '<span class="small">Fourteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>' +
       wifiCard() +
+      powerCard() +
       filesCard() + reportCard() + updateCard() + watchCards() +
       '<button type="button" class="wide" data-go="recorder">Recorder' + (rec().on ? ': recording ' + clock(rec().s) : on('rec.on') ? ': ready' : ': off') + '</button>' +
       '<div class="small">If something goes wrong on stage, a warning strip appears across the top of Play. Tap it to come here.</div>' +
@@ -1939,6 +1954,13 @@ var KS = (function () {
       case 'prev': if (send({ t: 'songStep', d: -1 }) && S.songs.length) { S.current = Math.max(0, S.current - 1); render(true); } break;
       case 'next': if (send({ t: 'songStep', d: 1 }) && S.songs.length) { S.current = Math.min(S.songs.length - 1, S.current + 1); render(true); } break;
       case 'restartAudio': send({ t: 'restartAudio' }); break;
+      case 'power': {
+        var op = d.op;
+        if (S.powerArm && S.powerArm.op === op && S.powerArm.until > Date.now()) { S.powerArm = null; send({ t: 'power', op: op }); }
+        else { S.powerArm = { op: op, until: Date.now() + 4000 }; setTimeout(function () { render(true); }, 4100); }
+        render(true);
+        break;
+      }
       case 'bufferFind': send({ t: 'bufferFind' }); break;
       case 'bufferStop': send({ t: 'bufferStop' }); break;
       case 'asioPanel': send({ t: 'asioPanel' }); break;
