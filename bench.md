@@ -11,11 +11,11 @@
 | Noise floor, song default | -240.0 dBFS | under -120 |
 | Noise floor, everything on | -145.8 dBFS | under -120 |
 | Aliasing, Clean path (reference) | -122.3 dB | under -110 |
-| Aliasing, Drive, model, 2.1 kHz hard | -89.8 dB | under -80 |
-| Aliasing, Drive, model, 330 Hz hard | -83.5 dB | under -78 |
+| Aliasing, Drive, model, 2.1 kHz hard | -79.1 dB | under -78 |
+| Aliasing, Drive, model, 330 Hz hard | -77.1 dB | under -76 |
 | Aliasing, Valve preamp, 2.1 kHz hard | -77.4 dB | under -74 |
 | Aliasing, Valve preamp, 330 Hz hard | -72.9 dB | under -70 |
-| Aliasing, Drive into preamp, 1.1 kHz | -71.8 dB | under -69 |
+| Aliasing, Drive into preamp, 1.1 kHz | -74.0 dB | under -69 |
 | Aliasing, Preamp flipped to Cut, 2.1 kHz | -73.2 dB | under -70 |
 | Aliasing, Output iron at full, 110 Hz | -83.0 dB | under -80 |
 | Aliasing, Limiter working hard, 2.1 kHz | -77.5 dB | under -74 |
@@ -25,25 +25,25 @@
 | Level jump, Valve preamp on | +1.3 dB | within 2.0 |
 | Level jump, Dimension on | +0.0 dB | within 1.0 |
 | Level jump, Low compressor on | +1.5 dB | within 2.0 |
-| Level jump, Envelope filter on | -1.1 dB | within 2.0 |
+| Level jump, Envelope filter on | -1.2 dB | within 2.0 |
 | Level jump, Wah on | -1.7 dB | within 2.5 |
 | Level jump, Grains on | +0.4 dB | within 1.0 |
 | Level jump, Delay on | +0.0 dB | within 1.0 |
 | Level jump, Reverb on | +0.0 dB | within 1.0 |
-| Clicks, worst switch (Reverb off) | 1.14x steady | 1.6x or 3 |
-| Tail block cost against playing | 0.95x | under 1.5x |
+| Clicks, worst switch (Preamp on) | 1.29x steady | 1.6x or 3 |
+| Tail block cost against playing | 1.26x | under 1.5x |
 
 | Case | 64 samples | 128 samples |
 |---|---|---|
-| Song default, modelled drive | 4.7% | 4.6% |
-| Everything on, Bloom at 80% | 18.7% | 19.2% |
-| Everything on, light effects | 20.4% | 18.9% |
-| Everything on, tape delay and Haze grains | 22.6% | 16.6% |
-| Everything on, Cloud reverb | 18.8% | 19.8% |
-| Everything on, Impulse reverb (2 s) | 16.9% | 17.2% |
-| Everything on, Galaxy delay and Arp grains | 19.2% | 19.2% |
-| Groove: wah, auto filter and Dimension | 5.2% | 5.7% |
-| Kuddle, Voodoo (Keystone asleep) | 2.9% | 2.6% |
-| Kuddle with the room on | 3.2% | 2.8% |
+| Song default, modelled drive | 3.1% | 3.2% |
+| Everything on, Bloom at 80% | 12.9% | 12.1% |
+| Everything on, light effects | 11.2% | 11.1% |
+| Everything on, tape delay and Haze grains | 12.0% | 12.1% |
+| Everything on, Cloud reverb | 12.9% | 11.1% |
+| Everything on, Impulse reverb (2 s) | 12.6% | 12.8% |
+| Everything on, Galaxy delay and Arp grains | 11.3% | 11.2% |
+| Groove: wah, auto filter and Dimension | 3.6% | 3.6% |
+| Kuddle, Voodoo (Keystone asleep) | 1.8% | 1.8% |
+| Kuddle with the room on | 1.9% | 1.9% |
 
 CPU is the share of one core for one Keystone at 48 kHz, measured on the build machine.
