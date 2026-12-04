@@ -88,8 +88,9 @@ int main (int argc, char** argv)
     }
     // Divebomb shifts the note (0.6.21): Kevin heard no shift at all in Kaleidoscope. Played the
     // way Keystone plays it: the expression pedal arrives as CC 11 on the pedal's channel, and
-    // footswitch B (the momentary whammy) as CC 21. A steady 110 Hz note goes in; the pitch out
-    // is measured by autocorrelation.
+    // footswitch B (the momentary whammy) as CC 21. A steady 220 Hz note goes in (well above Low
+    // Anchor's 100 Hz crossover, which keeps the lows dry by design); the level of the octave up
+    // (440 Hz) and of the dry note left are measured.
     if (std::find (ids.begin(), ids.end(), std::string ("divebomb")) != ids.end())
     {
         std::string e;
@@ -110,32 +111,26 @@ int main (int argc, char** argv)
             const int blocks = (int) (secs * 48000 / n);
             for (int b = 0; b < blocks; ++b)
             {
-                for (int i = 0; i < n; ++i) { ph += 2 * MathConstants<double>::pi * 110.0 / 48000.0; in[(size_t) i] = (float) (0.3 * std::sin (ph)); }
+                for (int i = 0; i < n; ++i) { ph += 2 * MathConstants<double>::pi * 220.0 / 48000.0; in[(size_t) i] = (float) (0.3 * std::sin (ph)); }
                 std::fill (out.begin(), out.end(), 0.0f);
                 rack.process (in.data(), out.data(), n, false);
                 if (keep) keep->insert (keep->end(), out.begin(), out.end());
                 if (b % 16 == 0) MessageManager::getInstance()->runDispatchLoopUntil (1);
             }
         };
-        auto pitchOf = [] (const std::vector<float>& x)
+        auto at = [] (const std::vector<float>& x, double f)
         {
-            // the lag with the strongest match between 40 and 700 Hz, then the shortest lag nearly as strong
-            const int N = 8192, s0 = (int) x.size() - N - 1300;
-            if (s0 < 0) return 0.0;
-            std::vector<double> r (1201, 0.0);
+            // the strongest level within 2 Hz of f, over the last 0.4 s
             double best = 0;
-            for (int lag = 68; lag <= 1200; ++lag)
+            const size_t n0 = x.size() > 19200 ? x.size() - 19200 : 0;
+            for (double g = f - 2.0; g <= f + 2.0; g += 0.5)
             {
-                double acc = 0;
-                for (int i = 0; i < N; ++i) acc += (double) x[(size_t) (s0 + i)] * x[(size_t) (s0 + i + lag)];
-                r[(size_t) lag] = acc; best = std::max (best, acc);
+                double re = 0, im = 0;
+                for (size_t i = n0; i < x.size(); ++i) { re += x[i] * std::cos (2 * MathConstants<double>::pi * g * (double) i / 48000.0); im += x[i] * std::sin (2 * MathConstants<double>::pi * g * (double) i / 48000.0); }
+                best = std::max (best, 2 * std::sqrt (re * re + im * im) / (double) (x.size() - n0));
             }
-            if (best <= 0) return 0.0;
-            for (int lag = 69; lag < 1200; ++lag)
-                if (r[(size_t) lag] > 0.9 * best && r[(size_t) lag] >= r[(size_t) lag - 1] && r[(size_t) lag] >= r[(size_t) lag + 1]) return 48000.0 / lag;
-            return 0.0;
+            return best;
         };
-        auto rms = [] (const std::vector<float>& x) { double s = 0; for (float v : x) s += (double) v * v; return std::sqrt (s / std::max<size_t> (1, x.size())); };
         std::vector<float> heel, toe, held;
         rack.pushMidi (MidiMessage::controllerEvent (16, 11, 0));
         play (1.0, nullptr); play (0.5, &heel);
@@ -147,14 +142,13 @@ int main (int argc, char** argv)
         play (1.0, nullptr); play (0.5, &held);
         rack.pushMidi (MidiMessage::controllerEvent (16, 21, 0));
         play (0.5, nullptr);
-        const double fHeel = pitchOf (heel), fToe = pitchOf (toe), fHeld = pitchOf (held);
-        std::printf ("Divebomb with 110 Hz in: heel %.1f Hz (rms %.3f), toe %.1f Hz (rms %.3f), B held %.1f Hz (rms %.3f)\n",
-                     fHeel, rms (heel), fToe, rms (toe), fHeld, rms (held));
-        report << "\nDivebomb with a 110 Hz note: heel " << String (fHeel, 1) << " Hz, toe " << String (fToe, 1)
-               << " Hz, footswitch B held " << String (fHeld, 1) << " Hz. Loaded as: " << shown << "\n";
-        const bool toeMoved = std::abs (fToe - 110.0) > 10.0, heldMoved = std::abs (fHeld - 110.0) > 10.0;
-        if (! toeMoved) { std::printf ("FAIL divebomb: the expression pedal at toe doesn't shift the note\n"); ok = false; }
-        if (! heldMoved) { std::printf ("FAIL divebomb: holding B doesn't shift the note\n"); ok = false; }
+        const double upToe = at (toe, 440.0), dryToe = at (toe, 220.0), upHeld = at (held, 440.0), dryHeld = at (held, 220.0), dryHeel = at (heel, 220.0);
+        std::printf ("Divebomb with 220 Hz in (0.30): heel dry %.3f; toe octave %.3f, dry left %.3f; B held octave %.3f, dry left %.3f\n",
+                     dryHeel, upToe, dryToe, upHeld, dryHeld);
+        report << "\nDivebomb with a 220 Hz note at 0.30: heel dry " << String (dryHeel, 3) << "; toe octave up " << String (upToe, 3) << ", dry left " << String (dryToe, 3)
+               << "; footswitch B held octave up " << String (upHeld, 3) << ", dry left " << String (dryHeld, 3) << ". Loaded as: " << shown << "\n";
+        if (upToe < 0.12 || dryToe > upToe * 0.3) { std::printf ("FAIL divebomb: the expression pedal at toe doesn't shift the note\n"); ok = false; }
+        if (upHeld < 0.12 || dryHeld > upHeld * 0.3) { std::printf ("FAIL divebomb: holding B doesn't shift the note\n"); ok = false; }
     }
 
     std::string err;
