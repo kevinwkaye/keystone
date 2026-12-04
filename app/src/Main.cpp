@@ -1110,7 +1110,12 @@ private:
         if (! screen.ready() || (++screenTick & 1)) return;
         ks::floor::View v;
         auto name = [this] (int i) { auto n = controller->songName (i); if (! n.empty() && n[0] == '/') n.erase (0, 1); return n; };
-        if (now < splashUntil) v.screen = ks::floor::Screen::Splash;
+        if (now < splashUntil)
+        {
+            v.screen = ks::floor::Screen::Splash;
+            if (controller->value (ks::P::RoomOn) > 0.5f)
+                v.splashNote = "ROOM EQ: " + String (ks::formatValue (ks::P::RoomPick, controller->value (ks::P::RoomPick))).toUpperCase().toStdString();
+        }
         else if (now < alert.until)
         {
             v.screen = ks::floor::Screen::Alert;
@@ -1164,6 +1169,16 @@ private:
         {
             v.screen = ks::floor::Screen::Kuddle;
             v.preset = name (cur);
+            if (controller->loopMode())   // Kuddle's Loop mode (0.6.29)
+            {
+                const auto li = engine.loopInfo();
+                static const char* dWords[] = { "HALF", "REVERSE", "TAPE STOP" };
+                static const char* bars[] = { "1 BAR", "2 BARS", "4 BARS" };
+                v.kudLoop = true;
+                v.loopState = li.state; v.loopPos = li.position; v.loopSeconds = li.seconds; v.loopLayers = li.layers; v.loopD = li.dOn;
+                v.loopDWord = dWords[std::clamp ((int) std::lround (controller->value (ks::P::KLoopD)), 0, 2)];
+                v.loopCatch = bars[std::clamp ((int) std::lround (controller->value (ks::P::KLoopCatch)), 0, 2)];
+            }
         }
         else if (controller->footMode() == 1)
         {

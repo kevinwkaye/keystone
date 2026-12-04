@@ -272,7 +272,7 @@ struct Renderer::Impl
     }
 
     // ---- screens ----
-    void splash()
+    void splash (const View& v)
     {
         ellipse (318 + 4, 147.5f + 5, 58, 55.5f, kHevShade);
         ellipse (318, 147.5f, 58, 55.5f, kHev);
@@ -291,6 +291,11 @@ struct Renderer::Impl
         }
         const float tw = measure (decode ("LIVE BASS RIG", true), 1, 20, 0.24f) / S;
         textAt ("LIVE BASS RIG", 320 - tw * 0.5f, 376, 20, kMute, 0.24f, false, 1);
+        if (! v.splashNote.empty())   // tonight's room, so a wrong one is caught before the first note
+        {
+            const float nw = measure (decode (v.splashNote, true), 1, 20, 0.16f) / S;
+            textAt (v.splashNote, 320 - nw * 0.5f, 412, 20, kSongGreen, 0.16f, false, 1);
+        }
     }
 
     void song (const View& v)
@@ -514,8 +519,51 @@ struct Renderer::Impl
         if (! v.alertNote.empty()) textAt (v.alertNote, 24, 414, 30, kCream, 0.04f, false, 0, 592, 18);
     }
 
+    // Kuddle's Loop mode: what the loop is doing, big enough to read from the mic, a playhead
+    // running along under it, and the four switches' loop jobs along the bottom
+    void kuddleLoop (const View& v)
+    {
+        static const char* words[] = { "NO LOOP", "RECORDING", "PLAYING", "OVERDUB", "STOPPED" };
+        const Col cols[] = { kMute, hex (0xE5484D), kTeal, kAmber, kCream };
+        const int st = std::clamp (v.loopState, 0, 4);
+        const float tagEnd = tag ("KUDDLE LOOP", kAmber, kDark);
+        if (st > 0)
+        {
+            char info[48];
+            std::snprintf (info, sizeof info, "%.1f S  %d %s", v.loopSeconds, v.loopLayers, v.loopLayers == 1 ? "LAYER" : "LAYERS");
+            textAt (info, 616, 40, 24, kMute, 0.06f, true, 0, 616 - tagEnd - 16, 14);
+        }
+        roundRect (24, 72, 592, 250, kCard, 10);
+        textCentred (st == 0 ? v.preset : words[st], 24, 72, 592, 196, st == 0 ? 96 : 104, st == 0 ? kCream : cols[st], 0.03f, 40);
+        if (st == 0) textCentred (words[0], 24, 214, 592, 40, 26, kMute, 0.12f);
+        // the playhead: how far round the loop is
+        roundRect (44, 272, 552, 26, kDark, 6);
+        if (st >= 2)
+        {
+            const float w = 552 * std::clamp (v.loopPos, 0.0f, 1.0f);
+            if (w > 1) roundRect (44, 272, w, 26, st == 4 ? kOff : hex (0x5A3A12), 6);
+            rect (44 + w - 2, 268, 4, 34, st == 4 ? kMute : kAmber);
+        }
+        // the switches: A record or overdub, B play or stop, C Catch, D the D job (lit when on)
+        const std::string jobs[4] = { st == 0 ? "REC" : "DUB", st == 2 || st == 3 ? "STOP" : "PLAY", "CATCH", v.loopDWord };
+        const std::string subs[4] = { "HOLD: UNDO", "", v.loopCatch, "HOLD: CLEAR" };
+        const bool lit[4] = { st == 1 || st == 3, st == 2 || st == 3, false, v.loopD };
+        const Col litCol[4] = { st == 1 ? hex (0xE5484D) : kAmber, kTeal, kAmber, kAmber };
+        const float bw = (592 - 24) / 4.0f;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float x = 24 + i * (bw + 8);
+            roundRect (x, 336, bw, 122, lit[i] ? litCol[i] : kOff, 8);
+            const Col fg = lit[i] ? kDark : kCream;
+            textCentred (std::string (1, (char) ('A' + i)), x, 342, bw, 40, 30, lit[i] ? kDark : kAmber);
+            textCentred (jobs[i], x - 2, 380, bw + 4, 40, 34, fg, 0.03f, 18);
+            if (! subs[i].empty()) textCentred (subs[i], x - 2, 420, bw + 4, 28, 18, lit[i] ? kDark : kMute, 0.04f, 11);
+        }
+    }
+
     void kuddle (const View& v)
     {
+        if (v.kudLoop) { kuddleLoop (v); return; }
         tag ("KUDDLE", kAmber, kDark);
         roundRect (24, 72, 592, 286, kCard, 10);
         textCentred (v.preset, 24, 72, 592, 286, 124, kCream, 0.02f, 48);
@@ -591,7 +639,7 @@ void Renderer::draw (const View& v, Picture& out)
     impl->pic = &out;
     switch (v.screen)
     {
-        case Screen::Splash: impl->splash(); break;
+        case Screen::Splash: impl->splash (v); break;
         case Screen::Song:   impl->song (v); break;
         case Screen::Stomp:  impl->stomp (v); break;
         case Screen::Tuner:  impl->tuner (v); break;

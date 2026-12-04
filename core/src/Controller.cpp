@@ -53,6 +53,14 @@ static double steadyNow() { return std::chrono::duration<double> (std::chrono::s
 
 // Paths travel as UTF-8 everywhere; Windows' narrow paths would use the ANSI code page.
 static fs::path toPath (const std::string& utf8) { return fs::path (std::u8string (utf8.begin(), utf8.end())); }
+// a Kuddle preset's loop on the card (0.6.27)
+static std::filesystem::path loopFileFor (const std::string& dataDir, const std::string& preset)
+{
+    std::string name;
+    for (char c : preset) name += std::isalnum ((unsigned char) c) || c == ' ' || c == '-' ? c : '_';
+    return toPath (dataDir) / "Loops" / (name + ".wav");
+}
+
 static std::string fromPath (const fs::path& p) { const auto u = p.u8string(); return std::string (u.begin(), u.end()); }
 
 struct Controller::Song
@@ -892,11 +900,24 @@ void Controller::setlistOp (const std::string& op, int i, int to, const std::str
     }
     else if (op == "rename" && valid (i) && ! name.empty())
     {
+        const auto was = songs[(size_t) i].name;
         songs[(size_t) i].name = name.substr (0, 48);
+        if (s->rig == 1)   // a Kuddle preset's loop goes with its new name (0.6.29)
+        {
+            std::error_code ec;
+            const auto from = loopFileFor (dataDir, was), to = loopFileFor (dataDir, songs[(size_t) i].name);
+            if (from != to && std::filesystem::exists (from, ec)) { std::filesystem::remove (to, ec); std::filesystem::rename (from, to, ec); }
+        }
     }
     else if (op == "delete" && valid (i))
     {
         if (n <= 1) { queueToast ("Keep at least one song"); return; }
+        if (s->rig == 1)   // and its loop goes with it, unless another preset shares the name
+        {
+            const auto gone = songs[(size_t) i].name;
+            if (std::count_if (songs.begin(), songs.end(), [&] (const Song& x) { return x.name == gone; }) == 1)
+            { std::error_code ec; std::filesystem::remove (loopFileFor (dataDir, gone), ec); }
+        }
         songs.erase (songs.begin() + i);
         songs.front().part = false;
         if (s->current == i) applySong (std::min (i, n - 2));
@@ -2472,9 +2493,7 @@ std::string Controller::loopPath (bool kuddleNow) const
     const auto& list = kuddleNow ? s->songs : s->other;
     const int i = kuddleNow ? s->current : s->otherCurrent;
     if (list.empty() || i < 0 || i >= (int) list.size()) return {};
-    std::string name;
-    for (char c : list[(size_t) i].name) name += std::isalnum ((unsigned char) c) || c == ' ' || c == '-' ? c : '_';
-    return (toPath (dataDir) / "Loops" / (name + ".wav")).string();
+    return loopFileFor (dataDir, list[(size_t) i].name).string();
 }
 
 // Kuddle's loop to the card, if it changed and the preset keeps its loop. force: right now

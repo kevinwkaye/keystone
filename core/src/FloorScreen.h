@@ -65,6 +65,9 @@ struct View
     // Tap tempo
     int taps = 0;
 
+    // the splash: tonight's room, when the Room EQ is on (0.6.29)
+    std::string splashNote;
+
     // a two-switch hold on its way (any screen but the splash, alerts and the tuner)
     float combo = -1;               // 0..1; -1 none
     std::string comboTarget;
@@ -81,6 +84,13 @@ struct View
 
     // Kuddle
     std::string preset;
+    // Kuddle's Loop mode (0.6.29): the loop, big, and what each switch does
+    bool kudLoop = false;
+    int loopState = 0;              // 0 none, 1 recording, 2 playing, 3 overdub, 4 stopped
+    float loopPos = 0, loopSeconds = 0;
+    int loopLayers = 0;
+    bool loopD = false;
+    std::string loopDWord = "HALF", loopCatch = "2 BARS";
 
     // Kaleidoscope: name empty while picking
     std::string kalName, kalFrom;

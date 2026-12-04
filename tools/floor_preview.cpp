@@ -29,6 +29,21 @@ int main (int argc, char** argv)
     View v;
     v.screen = Screen::Splash;
     bool ok = save ("splash", v);
+    v.splashNote = "ROOM EQ: SMALL CLUB";
+    ok &= save ("splash-room", v);
+
+    // Kuddle's Loop mode (0.6.29)
+    v = {};
+    v.screen = Screen::Kuddle; v.preset = "Khruangbin"; v.kudLoop = true;
+    ok &= save ("kuddle-loop-empty", v);
+    v.loopState = 1; v.loopSeconds = 3.4f;
+    ok &= save ("kuddle-loop-recording", v);
+    v.loopState = 2; v.loopSeconds = 4.2f; v.loopLayers = 1; v.loopPos = 0.62f;
+    ok &= save ("kuddle-loop-playing", v);
+    v.loopState = 3; v.loopLayers = 3; v.loopPos = 0.3f; v.loopD = true;
+    ok &= save ("kuddle-loop-overdub-half", v);
+    v.loopState = 4; v.loopD = false; v.loopPos = 0;
+    ok &= save ("kuddle-loop-stopped", v);
 
     v = {};
     v.screen = Screen::Song;

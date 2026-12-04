@@ -3649,6 +3649,11 @@ static void testLooper()
         c.stepSong (-1);
         render (e2, silence (0.05));
         CHECK (e2.loopInfo().state == 4 && std::fabs (e2.loopInfo().seconds - 1.0f) < 0.05f, "back on the first, its loop is waiting, stopped (%.2f s)", e2.loopInfo().seconds);
+        // renaming the preset takes its loop with it (0.6.29)
+        auto reply = [] (const std::string&) {};
+        c.handleMessage ("{\"t\":\"setlist\",\"op\":\"rename\",\"i\":0,\"name\":\"Loopy\"}", reply);
+        c.stepSong (1); render (e2, silence (0.05)); c.stepSong (-1); render (e2, silence (0.05));
+        CHECK (e2.loopInfo().state == 4 && std::filesystem::exists (dir / "Loops" / "Loopy.wav"), "renamed, the preset still has its loop");
         c.footswitchCombo (1, true, 20.0); c.tick (21.2); c.footswitchCombo (1, false, 21.3);
         CHECK (c.loopMode(), "holding C and D is still Keep: Loop mode stays as it was");
     }
