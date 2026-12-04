@@ -397,8 +397,9 @@ static int render (const fs::path& di, const fs::path& out, const std::vector<st
     for (const auto& e : fs::directory_iterator (di))
     {
         if (e.path().extension() != ".wav") continue;
-        const auto in = readWav (e.path());
+        auto in = readWav (e.path());
         if (in.empty()) continue;
+        for (auto& x : in) x *= 0.355f;   // -9 dB, as --presets
         for (const auto& [name, spec] : rigs)
         {
             Konsole k; k.prepare (kSr, kBlock); k.apply (spec);
