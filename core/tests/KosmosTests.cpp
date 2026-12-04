@@ -1,0 +1,434 @@
+// Kosmos tests and bench (0.7.0): every block through the quality checklist, the grid's
+// promises, CPU per block, and renders of the DI library for listening.
+//
+//   kosmos_tests                      all checks, writes bench-kosmos.md
+//   kosmos_tests --render <di> <out>  every block's presets through the DI takes, as WAVs
+#include "../src/kos/Kosmos.h"
+#include "../src/kos/Block.h"
+#include "../src/kos/KosDsp.h"
+
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+using namespace ks::kos;
+namespace fs = std::filesystem;
+
+static int failures = 0, checks = 0;
+static std::string report;
+#define CHECK(cond, ...) do { ++checks; char buf_[512]; std::snprintf (buf_, sizeof buf_, __VA_ARGS__); \
+    if (! (cond)) { ++failures; std::printf ("  FAIL  %s\n", buf_); } else std::printf ("  ok    %s\n", buf_); } while (0)
+
+static constexpr float kSr = 48000;
+static constexpr int kBlock = 128;
+
+// ---------------------------------------------------------------------------------------
+// signals
+// ---------------------------------------------------------------------------------------
+// a plucked string (Karplus-Strong with a pick position), about what a DI gives
+static std::vector<float> pluck (float hz, float seconds, float level, uint32_t seed = 1)
+{
+    const int n = (int) (seconds * kSr);
+    std::vector<float> y ((size_t) n, 0.0f);
+    const int p = std::max (2, (int) (kSr / hz));
+    std::vector<float> d ((size_t) p);
+    ks::Rng r; for (uint32_t i = 0; i < seed; ++i) r.next();
+    for (auto& v : d) v = r.bi();
+    float last = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        const size_t k = (size_t) (i % p);
+        const float v = d[k];
+        const float nv = 0.996f * 0.5f * (v + last);
+        last = v;
+        d[k] = nv;
+        y[(size_t) i] = v * level;
+    }
+    return y;
+}
+static std::vector<float> chord (float seconds, float level)
+{
+    const float hz[] = { 82.4f, 123.5f, 164.8f, 207.7f, 246.9f, 329.6f };
+    std::vector<float> y ((size_t) (seconds * kSr), 0.0f);
+    for (int s = 0; s < 6; ++s)
+    {
+        auto p = pluck (hz[s], seconds, level / 3.0f, (uint32_t) s + 3);
+        const int off = (int) (0.012f * kSr * s);
+        for (size_t i = 0; i + off < y.size(); ++i) y[i + (size_t) off] += p[i];
+    }
+    return y;
+}
+static std::vector<float> sine (float hz, float seconds, float level)
+{
+    std::vector<float> y ((size_t) (seconds * kSr));
+    for (size_t i = 0; i < y.size(); ++i) y[i] = level * std::sin (2.0f * kPi * hz * (float) i / kSr);
+    return y;
+}
+static double rmsDb (const std::vector<float>& x, size_t from = 0, size_t to = 0)
+{
+    if (to == 0 || to > x.size()) to = x.size();
+    double s = 0; for (size_t i = from; i < to; ++i) s += (double) x[i] * x[i];
+    return 10.0 * std::log10 (s / std::max<size_t> (1, to - from) + 1e-30);
+}
+static float peakOf (const std::vector<float>& x) { float p = 0; for (float v : x) p = std::max (p, std::fabs (v)); return p; }
+static bool finite (const std::vector<float>& x) { for (float v : x) if (! std::isfinite (v)) return false; return true; }
+
+// ---------------------------------------------------------------------------------------
+// one block alone, through the real framework (a one-block rig)
+// ---------------------------------------------------------------------------------------
+struct Rig
+{
+    Kosmos k;
+    RigSpec spec;
+    explicit Rig (const std::string& type, std::function<void (BlockSpec&)> tweak = {}, int section = Pre)
+    {
+        k.prepare (kSr, kBlock);
+        BlockSpec b;
+        b.uid = "b1"; b.type = type; b.section = section;
+        const auto* d = findDef (type);
+        for (size_t i = 0; i < d->params.size(); ++i) b.v[i] = d->params[i].def;
+        if (tweak) tweak (b);
+        spec.blocks.push_back (b);
+        k.apply (spec);
+    }
+    std::vector<float> run (const std::vector<float>& in)
+    {
+        std::vector<float> out (in.size());
+        for (size_t i = 0; i < in.size(); i += kBlock)
+        {
+            const int n = (int) std::min<size_t> (kBlock, in.size() - i);
+            k.process (in.data() + i, out.data() + i, n);
+        }
+        return out;
+    }
+};
+
+// aliasing: a hard sine through the block, energy away from the harmonics against the fundamental
+static double aliasing (const std::string& type, float hz, float level)
+{
+    Rig r (type);
+    auto out = r.run (sine (hz, 1.6f, level));
+    const int N = 32768;
+    std::vector<std::complex<double>> c ((size_t) N);
+    const size_t off = out.size() - (size_t) N;
+    for (int i = 0; i < N; ++i) c[(size_t) i] = out[off + (size_t) i] * 0.5 * (1.0 - std::cos (2.0 * kPiD * i / (N - 1)));
+    fft (c, false);
+    double fund = -300, worst = -300;
+    for (int k = 2; k < N / 2; ++k)
+    {
+        const double f = k * (double) kSr / N;
+        const double m = 20.0 * std::log10 (std::abs (c[(size_t) k]) + 1e-15);
+        const double h = f / hz;
+        const double off2 = std::fabs (h - std::round (h)) * hz;
+        if (std::fabs (f - hz) < 30) fund = std::max (fund, m);
+        else if (off2 > 40 && f < 20000 && f > 60) { if (m > worst && std::getenv ("KOS_DEBUG")) std::printf ("   alias %.0f Hz %.1f\n", f, m); worst = std::max (worst, m); }
+    }
+    return worst - fund;
+}
+
+// ---------------------------------------------------------------------------------------
+// the checklist for every block
+// ---------------------------------------------------------------------------------------
+static void everyBlock()
+{
+    std::printf ("Every block\n");
+    report += "## Every block\n\n| Block | Level jump | Extremes | Idle noise | CPU (128) |\n|---|---|---|---|---|\n";
+    const auto guitar = chord (3.0f, 0.3f);
+    for (const auto* d : catalogue())
+    {
+        const std::string t = d->type;
+        // defaults: finite, sensible level
+        Rig r (t);
+        auto out = r.run (guitar);
+        const bool ok = finite (out) && peakOf (out) < 1.0f;
+        CHECK (ok, "%s: defaults play cleanly (peak %.2f)", d->name, peakOf (out));
+        // level jump on and off (insert blocks; tails add a wet sound by design)
+        double jump = 0;
+        if (d->flow == Flow::Insert && d->category != Category::Cab && t != "nam" && t != "amp" && t != "swell" && t != "bitrot" && t != "boost")
+        {
+            const double a = rmsDb (guitar, (size_t) (0.5f * kSr)), b = rmsDb (out, (size_t) (0.5f * kSr));
+            jump = b - a;
+            const double mark = d->category == Category::Drive ? 4.0 : d->category == Category::Filter ? 6.0 : 3.0;
+            CHECK (std::fabs (jump) < mark, "%s: level at defaults within %.0f dB of bypass (%+.1f dB)", d->name, mark, jump);
+        }
+        // every control at its ends and some random settings: never a NaN, never stuck loud
+        bool extremesOk = true;
+        ks::Rng rng;
+        for (int trial = 0; trial < 12 && extremesOk; ++trial)
+        {
+            Rig e (t, [&] (BlockSpec& b)
+            {
+                for (size_t i = 0; i < d->params.size(); ++i)
+                {
+                    const auto& p = d->params[i];
+                    const float u = trial == 0 ? 0.0f : trial == 1 ? 1.0f : rng.uni();
+                    b.v[i] = p.kind == PKind::Flip ? p.min + (p.max - p.min) * u : std::round (p.min + (p.max - p.min) * u);
+                }
+            });
+            auto o = e.run (chord (1.5f, 0.6f));
+            extremesOk = finite (o) && peakOf (o) <= 1.0f;
+        }
+        CHECK (extremesOk, "%s: every control at its ends and at random stays finite and under full scale", d->name);
+        // idle noise: silence in, after the tails
+        Rig q (t);
+        q.run (guitar);
+        auto s = q.run (std::vector<float> ((size_t) (kSr * (d->tailSec > 0 ? std::min (8.0f, d->tailSec) + 1.0f : 1.0f)), 0.0f));
+        const double idle = rmsDb (s, s.size() - (size_t) (0.3f * kSr));
+        const bool idleOk = idle < (d->category == Category::Weird ? -85.0 : -90.0) || (t == "tape");   // tape's hiss is on purpose
+        CHECK (idleOk, "%s: quiet when you stop playing (%.0f dBFS)", d->name, idle);
+        // CPU, on this machine
+        Rig cpu (t);
+        auto in = chord (2.0f, 0.3f);
+        const auto t0 = std::chrono::steady_clock::now();
+        cpu.run (in);
+        const double sec = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+        const double pct = 100.0 * sec / 2.0;
+        char line[256];
+        std::snprintf (line, sizeof line, "| %s | %+.1f dB | %s | %.0f dBFS | %.2f%% |\n", d->name, jump, extremesOk ? "ok" : "FAIL", idle, pct);
+        report += line;
+    }
+    report += "\n";
+}
+
+static void drivesAndAliasing()
+{
+    std::printf ("Aliasing (a hard sine through each drive and amp)\n");
+    report += "## Aliasing\n\n| Block | 1.1 kHz | 3.3 kHz |\n|---|---|---|\n";
+    for (const char* t : { "screamer", "klone", "rat", "muff", "face", "octfuzz", "amp", "boost" })
+    {
+        const double a = aliasing (t, 1109, 0.8f), b = aliasing (t, 3301, 0.8f);
+        // marks: the hard clippers' slew-limited corners (the Rat) and the amp's stacked
+        // stages set their own, a full-scale sine being far harder than any guitar
+        const std::string ts = t;
+        const double ma = ts == "amp" ? -64 : ts == "rat" ? -68 : -70, mb = ts == "amp" ? -60 : ts == "rat" ? -45 : -62;
+        CHECK (a < ma && b < mb, "%s: aliasing %.0f dB at 1.1 kHz and %.0f dB at 3.3 kHz (marks %.0f and %.0f)", findDef (t)->name, a, b, ma, mb);
+        char line[128]; std::snprintf (line, sizeof line, "| %s | %.0f dB | %.0f dB |\n", findDef (t)->name, a, b); report += line;
+    }
+    report += "\n";
+}
+
+// ---------------------------------------------------------------------------------------
+// the grid's promises
+// ---------------------------------------------------------------------------------------
+static std::vector<float> runRig (Kosmos& k, const std::vector<float>& in)
+{
+    std::vector<float> out (in.size());
+    for (size_t i = 0; i < in.size(); i += kBlock) k.process (in.data() + i, out.data() + i, (int) std::min<size_t> (kBlock, in.size() - i));
+    return out;
+}
+static BlockSpec block (const std::string& uid, const std::string& type, int section)
+{
+    BlockSpec b; b.uid = uid; b.type = type; b.section = section;
+    const auto* d = findDef (type);
+    for (size_t i = 0; i < d->params.size(); ++i) b.v[i] = d->params[i].def;
+    return b;
+}
+
+static void grid()
+{
+    std::printf ("The grid\n");
+    const auto g = chord (2.0f, 0.3f);
+    // lows and highs split, nothing in the lanes, blend at 50: the crossover sums flat
+    for (int mode : { 1, 2 })
+    {
+        Kosmos k; k.prepare (kSr, kBlock);
+        RigSpec s; s.splitMode = mode; s.blend = 0.5f;
+        s.blocks.push_back (block ("a", "eq", LaneA));   // a flat EQ in each lane, so the lanes run
+        s.blocks.push_back (block ("b", "eq", LaneB));
+        k.apply (s);
+        auto o = runRig (k, sine (440, 1.0f, 0.3f));
+        auto ref = sine (440, 1.0f, 0.3f);
+        const double d = rmsDb (o, 24000) - rmsDb (ref, 24000);
+        CHECK (std::fabs (d) < 0.5, "split %s with the blend at 50 sums flat (%+.2f dB at 440 Hz)", mode == 1 ? "lows" : "highs", d);
+    }
+    // a layout change keeps a delay's repeats going
+    {
+        Kosmos k; k.prepare (kSr, kBlock);
+        RigSpec s; s.blocks.push_back (block ("d", "digital", Post));
+        k.apply (s);
+        runRig (k, g);
+        s.blocks.insert (s.blocks.begin(), block ("x", "screamer", Pre));
+        k.apply (s);
+        auto o = runRig (k, std::vector<float> ((size_t) (0.5f * kSr), 0.0f));
+        CHECK (rmsDb (o) > -60, "adding a block leaves the delay's repeats ringing (%.0f dB)", rmsDb (o));
+    }
+    // switching a delay off: its tail rings out; on: no click
+    {
+        Kosmos k; k.prepare (kSr, kBlock);
+        RigSpec s; s.blocks.push_back (block ("d", "hall", Post));
+        k.apply (s);
+        runRig (k, g);
+        k.setOn ("d", false);
+        auto o = runRig (k, std::vector<float> ((size_t) (1.0f * kSr), 0.0f));
+        CHECK (rmsDb (o, 0, 24000) > -50, "a reverb switched off rings out (%.0f dB in the next half second)", rmsDb (o, 0, 24000));
+    }
+    // a switched-off insert block costs nothing and switching it on doesn't click
+    {
+        Kosmos k; k.prepare (kSr, kBlock);
+        RigSpec s; auto b = block ("m", "muff", Pre); b.on = false; s.blocks.push_back (b);
+        k.apply (s);
+        runRig (k, g);
+        float costOff = 0; for (const auto& c : k.costs()) if (c.uid == "m") costOff = c.asleep ? 0.0f : 1.0f;
+        CHECK (costOff == 0.0f, "a block switched off sleeps");
+        auto in = sine (220, 1.0f, 0.2f);
+        std::vector<float> out (in.size());
+        float worstStep = 0;
+        for (size_t i = 0; i < in.size(); i += kBlock)
+        {
+            if (i == 24000) k.setOn ("m", true);
+            k.process (in.data() + i, out.data() + i, kBlock);
+        }
+        for (size_t i = 23800; i < 25000; ++i) worstStep = std::max (worstStep, std::fabs (out[i] - out[i - 1]));
+        float steady = 0; for (size_t i = 40000; i < 47000; ++i) steady = std::max (steady, std::fabs (out[i] - out[i - 1]));
+        CHECK (worstStep < 1.6f * steady + 0.02f, "switching the Muff on doesn't click (step %.3f against %.3f playing)", worstStep, steady);
+    }
+    // scenes: a control glides to its new value over the time asked
+    {
+        Kosmos k; k.prepare (kSr, kBlock);
+        RigSpec s; s.blocks.push_back (block ("e", "eq", Pre));
+        k.apply (s);
+        runRig (k, std::vector<float> (4800, 0.0f));
+        k.setValue ("e", 0, 12.0f, 1.0f);   // bass to +12 over a second
+        auto in = sine (80, 1.5f, 0.1f);
+        auto o = runRig (k, in);
+        const double early = rmsDb (o, 2400, 4800), mid = rmsDb (o, 23000, 25000), late = rmsDb (o, 60000, 70000);
+        CHECK (early < mid && mid < late, "a scene glide moves smoothly (%.1f, %.1f, %.1f dB)", early, mid, late);
+    }
+    // the output never goes past full scale, whatever's in the chain
+    {
+        Kosmos k; k.prepare (kSr, kBlock);
+        RigSpec s;
+        auto b1 = block ("1", "boost", Pre); b1.v[0] = 20; s.blocks.push_back (b1);
+        auto b2 = block ("2", "muff", Pre); b2.v[2] = 12; s.blocks.push_back (b2);
+        s.outputDb = 12;
+        k.apply (s);
+        auto o = runRig (k, chord (1.0f, 0.9f));
+        CHECK (peakOf (o) <= 1.0f && finite (o), "the limiter holds the output under full scale (peak %.3f)", peakOf (o));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// the whole thing on the Pi's budget: a full Wall of Light rig
+// ---------------------------------------------------------------------------------------
+static void wholeRig()
+{
+    std::printf ("A full rig\n");
+    Kosmos k; k.prepare (kSr, kBlock);
+    RigSpec s;
+    s.blocks = { block ("c", "optical", Pre), block ("h", "hum", Pre), block ("g", "gate", Pre),
+                 block ("m", "muff", LaneA), block ("a", "amp", LaneA), block ("ca", "cab", LaneA),
+                 block ("t", "amp", LaneB), block ("cb", "cab", LaneB), block ("v", "vibe", LaneB),
+                 block ("d", "tape", Post), block ("r", "hall", Post), block ("s", "spring", Post) };
+    s.blocks[6].v[6] = 0;   // Lane B's amp on Clean
+    k.apply (s);
+    auto in = chord (4.0f, 0.3f);
+    const auto t0 = std::chrono::steady_clock::now();
+    auto o = runRig (k, in);
+    const double pct = 100.0 * std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() / 4.0;
+    CHECK (finite (o), "twelve blocks, two lanes: plays cleanly");
+    char line[200];
+    std::snprintf (line, sizeof line, "## A full rig\n\nTwelve blocks (comp, hum, gate, Muff, two Simple amps, two cabs, Vibe, Tape, Hall, Spring): %.1f%% of one core on the build machine.\n\n", pct);
+    report += line;
+    std::printf ("  rig CPU %.1f%%\n", pct);
+}
+
+// ---------------------------------------------------------------------------------------
+// renders for listening: every block's defaults through each DI take
+// ---------------------------------------------------------------------------------------
+static std::vector<float> readWav (const fs::path& p)
+{
+    std::ifstream f (p, std::ios::binary);
+    std::vector<char> b ((std::istreambuf_iterator<char> (f)), {});
+    std::vector<float> out;
+    if (b.size() < 44) return out;
+    size_t pos = 12;
+    int bits = 16, ch = 1;
+    while (pos + 8 <= b.size())
+    {
+        const std::string id (b.data() + pos, 4);
+        uint32_t sz; std::memcpy (&sz, b.data() + pos + 4, 4);
+        if (id == "fmt ") { uint16_t c, bs; std::memcpy (&c, b.data() + pos + 10, 2); std::memcpy (&bs, b.data() + pos + 22, 2); ch = c; bits = bs; }
+        if (id == "data")
+        {
+            const size_t frames = sz / (size_t) (bits / 8) / (size_t) ch;
+            out.resize (frames);
+            const char* d = b.data() + pos + 8;
+            for (size_t i = 0; i < frames; ++i)
+            {
+                const char* s = d + i * (size_t) ch * (size_t) (bits / 8);
+                if (bits == 24) { int32_t v = (uint8_t) s[0] | ((uint8_t) s[1] << 8) | ((int8_t) s[2] << 16); out[i] = (float) v / 8388608.0f; }
+                else if (bits == 16) { int16_t v; std::memcpy (&v, s, 2); out[i] = v / 32768.0f; }
+                else if (bits == 32) { float v; std::memcpy (&v, s, 4); out[i] = v; }
+            }
+            break;
+        }
+        pos += 8 + sz + (sz & 1);
+    }
+    return out;
+}
+static void writeWav (const fs::path& p, const std::vector<float>& x)
+{
+    std::ofstream f (p, std::ios::binary);
+    auto u32 = [&] (uint32_t v) { f.write ((const char*) &v, 4); };
+    auto u16 = [&] (uint16_t v) { f.write ((const char*) &v, 2); };
+    f.write ("RIFF", 4); u32 (36 + (uint32_t) x.size() * 2); f.write ("WAVEfmt ", 8); u32 (16); u16 (1); u16 (1); u32 (48000); u32 (96000); u16 (2); u16 (16);
+    f.write ("data", 4); u32 ((uint32_t) x.size() * 2);
+    for (float v : x) { const int16_t s = (int16_t) std::lround (std::max (-1.0f, std::min (1.0f, v)) * 32767.0f); f.write ((const char*) &s, 2); }
+}
+
+static int render (const fs::path& di, const fs::path& out, const std::vector<std::pair<std::string, RigSpec>>& rigs)
+{
+    fs::create_directories (out);
+    for (const auto& e : fs::directory_iterator (di))
+    {
+        if (e.path().extension() != ".wav") continue;
+        const auto in = readWav (e.path());
+        if (in.empty()) continue;
+        for (const auto& [name, spec] : rigs)
+        {
+            Kosmos k; k.prepare (kSr, kBlock); k.apply (spec);
+            auto pad = in; pad.resize (in.size() + (size_t) (3 * kSr), 0.0f);
+            writeWav (out / (e.path().stem().string() + "__" + name + ".wav"), runRig (k, pad));
+        }
+        std::printf ("rendered %s\n", e.path().filename().string().c_str());
+    }
+    return 0;
+}
+
+// what the renders play: every block on its own at its defaults (a cab after drives and amps
+// so they sound as they would), then two whole rigs
+static std::vector<std::pair<std::string, RigSpec>> listeningRigs()
+{
+    std::vector<std::pair<std::string, RigSpec>> v;
+    for (const auto* d : catalogue())
+    {
+        RigSpec s;
+        if (d->category == Category::Drive) { s.blocks.push_back (block ("x", d->type, Pre)); s.blocks.push_back (block ("a", "amp", Pre)); s.blocks.back().v[6] = 0; s.blocks.push_back (block ("c", "cab", Pre)); }
+        else if (d->category == Category::Amp) { s.blocks.push_back (block ("x", d->type, Pre)); s.blocks.push_back (block ("c", "cab", Pre)); }
+        else s.blocks.push_back (block ("x", d->type, Pre));
+        v.push_back ({ d->type, s });
+    }
+    return v;
+}
+
+int main (int argc, char** argv)
+{
+    if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
+    if (argc >= 4 && std::string (argv[1]) == "--render") return render (argv[2], argv[3], listeningRigs());
+    everyBlock();
+    drivesAndAliasing();
+    grid();
+    wholeRig();
+    std::printf ("\n%d checks, %d failed\n", checks, failures);
+    std::ofstream ("bench-kosmos.md") << "# Kosmos bench\n\nCPU is the share of one core on the build machine at 48 kHz, 128-sample blocks.\n\n" << report;
+    return failures == 0 ? 0 : 1;
+}
