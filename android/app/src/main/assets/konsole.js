@@ -174,6 +174,11 @@ var KON = (function () {
       '<span class="k-chip ' + (b.sec === 2 ? 'b' : 'a') + '">' + esc(SECS[b.sec].toUpperCase() + ' · ' + d.cat.toUpperCase()) + '</span>' +
       '<button type="button" class="k-on ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>');
     h += '<div class="k-blockbody"><div class="k-col">';
+    if (d.presets && d.presets.length) {
+      h += '<div class="card k-card2"><span class="label">Starting points</span><div class="k-caps">' +
+        d.presets.map(function (n, k) { return '<button type="button" class="k-capbtn' + (b.bp === n ? ' on' : '') + '" data-kbp="' + k + '">' + esc(n) + '</button>'; }).join('') +
+        '</div>' + (b.bp ? '' : '<span class="small">Your own settings. Pick one to start again from it.</span>') + '</div>';
+    }
     if (d.nam) {
       var caps = K.captures || [];
       h += '<div class="card k-card2"><span class="label">Capture</span><span class="flip k-capname">' + esc((b.status || 'No capture').toUpperCase()) + '</span>' +
@@ -379,6 +384,7 @@ var KON = (function () {
       else send({ op: 'stomp', sw: sw, uid: sel });
       return true;
     }
+    if (d.kbp !== undefined) { send({ op: 'blockPreset', uid: sel, i: +d.kbp }); return true; }
     if (d.kcap) { send({ op: 'capture', uid: sel, file: d.kcap }); A.toast('LOADING'); return true; }
     if (d.kmovesec != null) { send({ op: 'move', uid: sel, sec: +d.kmovesec, at: 999 }); return true; }
     if (d.kpedal != null) {

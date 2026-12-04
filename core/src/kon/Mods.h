@@ -161,7 +161,7 @@ public:
             for (int k = 0; k < stages; ++k) y = ap[(size_t) k].process (y + 0.02f * y * y);   // the JFET's slight bend
             fb = loopSat (y);
             io[i] = io[i] * (1.0f - mix) + y * mix;
-            io[i] *= 1.0f + 0.4f * mix;
+            io[i] *= 1.0f + 2.0f * mix * (1.0f - mix);   // the notches cost most energy at an even mix; fully wet is an allpass and needs nothing
         }
     }
 private:

@@ -8,6 +8,7 @@
 #include "../src/kon/Block.h"
 #include "../src/kon/KonDsp.h"
 #include "../src/kon/KonsoleRig.h"
+#include "../src/kon/BlockPresets.h"
 #include "../src/kon/Amps.h"
 #include "keystone/Controller.h"
 #include "keystone/Engine.h"
@@ -144,6 +145,40 @@ static double aliasing (const std::string& type, float hz, float level)
 // ---------------------------------------------------------------------------------------
 // the checklist for every block
 // ---------------------------------------------------------------------------------------
+// every block's starting points: real control names, clean, and no big jump from its defaults
+static void blockPresetsCheck()
+{
+    std::printf ("Block presets\n");
+    report += "## Block presets\n\nLevel against the block at its defaults, on a strummed chord.\n\n| Block | Preset | Level |\n|---|---|---|\n";
+    const auto guitar = chord (3.0f, 0.3f);
+    int total = 0, missing = 0;
+    for (const auto* d : catalogue())
+    {
+        const auto& list = blockPresets (d->type);
+        if (list.empty()) { ++missing; std::printf ("  note  %s has no presets\n", d->name); continue; }
+        Rig base (d->type);
+        const double ref = rmsDb (base.run (guitar), (size_t) (0.5f * kSr));
+        const std::string t = d->type;
+        const double mark = t == "boost" ? 14.0 : t == "swell" ? 10.0 : (d->flow == Flow::Tail || d->category == Category::Weird) ? 6.0
+                          : d->category == Category::Amp || d->category == Category::Filter ? 4.5 : 3.5;
+        for (const auto& bp : list)
+        {
+            ++total;
+            bool idsOk = true;
+            for (const auto& [id, val] : bp.set) if (std::none_of (d->params.begin(), d->params.end(), [&] (const ParamDef& q) { return std::strcmp (q.id, id) == 0; })) { idsOk = false; std::printf ("    unknown control %s.%s\n", d->type, id); }
+            const auto v = presetValues (*d, bp);
+            Rig r (d->type, [&] (BlockSpec& b) { for (size_t i = 0; i < v.size(); ++i) b.v[i] = v[i]; });
+            const auto out = r.run (guitar);
+            const double lvl = rmsDb (out, (size_t) (0.5f * kSr)) - ref;
+            CHECK (idsOk && finite (out) && peakOf (out) < 1.0f && std::fabs (lvl) < mark,
+                   "%s, %s: clean and level (%+.1f dB, peak %.2f)", d->name, bp.name, lvl, peakOf (out));
+            char line[160]; std::snprintf (line, sizeof line, "| %s | %s | %+.1f dB |\n", d->name, bp.name, lvl); report += line;
+        }
+    }
+    CHECK (missing == 0, "every block has presets (%d presets in all)", total);
+    report += "\n";
+}
+
 static void everyBlock()
 {
     std::printf ("Every block\n");
@@ -526,6 +561,15 @@ static void controller (const char* capture)
     for (auto& b : k["blocks"]) if (b["type"] == "phaser") { hasPhaser = true; uid = b["uid"]; }
     CHECK (hasPhaser, "the phone adds a Phaser");
     c->handleMessage (json { { "t", "kon" }, { "op", "set" }, { "uid", uid }, { "i", 0 }, { "v", 3.3 } }.dump(), [] (const std::string&) {});
+    c->handleMessage (json { { "t", "kon" }, { "op", "blockPreset" }, { "uid", uid }, { "i", 1 } }.dump(), [] (const std::string&) {});
+    drain();
+    {
+        bool named = false;
+        const auto lk = lastKon();
+        for (auto& b : lk["blocks"]) if (b["uid"] == uid) named = b.value ("bp", std::string()) == "Slow drift" && std::fabs (b["v"][0].get<float>() - 0.12f) < 0.001f;
+        CHECK (named, "the phone picks a Phaser preset (Slow drift)");
+    }
+    c->handleMessage (json { { "t", "kon" }, { "op", "set" }, { "uid", uid }, { "i", 0 }, { "v", 3.3 } }.dump(), [] (const std::string&) {});
     c->handleMessage (R"({"t":"kon","op":"save"})", [] (const std::string&) {});
     drain();
     for (int i = 0; i < 20; ++i) c->handleMessage (R"({"t":"kon","op":"add","type":"spring","sec":3})", [] (const std::string&) {});
@@ -573,10 +617,21 @@ static void controller (const char* capture)
 int main (int argc, char** argv)
 {
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
+    if (argc >= 2 && std::string (argv[1]) == "--catalogue")
+    {
+        for (const auto* d : catalogue())
+        {
+            std::printf ("%s (%s, %s, %.1f%%):", d->type, d->name, categoryName (d->category), d->costPct);
+            for (const auto& q : d->params) std::printf (" %s[%g..%g=%g%s%s]", q.id, q.min, q.max, q.def, *q.choices ? " " : "", q.choices);
+            std::printf ("\n");
+        }
+        return 0;
+    }
     if (argc >= 4 && std::string (argv[1]) == "--presets") return renderPresets (argv[2], argv[3]);
     if (argc >= 4 && std::string (argv[1]) == "--render") return render (argv[2], argv[3], listeningRigs());
     const char* capture = argc > 1 ? argv[1] : nullptr;
     controller (capture);
+    blockPresetsCheck();
     everyBlock();
     drivesAndAliasing();
     grid();

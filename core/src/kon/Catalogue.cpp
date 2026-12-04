@@ -9,6 +9,7 @@
 #include "Pitch.h"
 #include "Reverbs.h"
 #include "Weird.h"
+#include "KeystoneBlocks.h"
 
 #include "../../third_party/nlohmann/json.hpp"
 
@@ -56,10 +57,10 @@ const std::vector<Entry>& entries()
         { subDef, mk<SubOctave> }, { octupDef, mk<OctaveUp> }, { whammyDef, mk<Whammy> }, { detuneDef, mk<Detune> },
         // Delay
         { tapeDef, mk<TapeEcho> }, { analogDef, mk<AnalogDelay> }, { digitalDef, mk<DigitalDelay> },
-        { reverseDef, mk<ReverseDelay> }, { lofiDef, mk<LofiDelay> },
+        { reverseDef, mk<ReverseDelay> }, { lofiDef, mk<LofiDelay> }, { ksDelayDef, mk<KsDelay> },
         // Reverb
         { springDef, mk<Spring> }, { plateDef, mk<Plate> }, { roomDef, mk<Room> }, { hallDef, mk<Hall> },
-        { cloudDef, mk<Cloud> }, { shimmerDef, mk<Shimmer> },
+        { cloudDef, mk<Cloud> }, { shimmerDef, mk<Shimmer> }, { ksReverbDef, mk<KsReverb> },
         // Weird
         { speckleDef, mk<SpeckleBlock> }, { bitrotDef, mk<BitrotBlock> }, { glossDef, mk<GlossBlock> }, { freezeDef, mk<Freeze> },
     };

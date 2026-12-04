@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Keystone VERSION 0.7.1 LANGUAGES C CXX)
+project(Keystone VERSION 0.7.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,7 +53,8 @@ add_library(keystone_core STATIC
     core/src/Recorder.cpp
     core/src/kon/Konsole.cpp
     core/src/kon/Catalogue.cpp
-    core/src/kon/KonsoleRig.cpp)
+    core/src/kon/KonsoleRig.cpp
+    core/src/kon/BlockPresets.cpp)
 # the version every part reports (Controller::kVersion) comes from project() above
 target_compile_definitions(keystone_core PUBLIC KEYSTONE_VERSION="${PROJECT_VERSION}")
 target_include_directories(keystone_core PUBLIC core/include PRIVATE core/src kuddle/engine)

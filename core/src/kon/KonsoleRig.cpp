@@ -1,4 +1,5 @@
 #include "KonsoleRig.h"
+#include "BlockPresets.h"
 #include "Amps.h"
 
 #include <algorithm>
@@ -43,6 +44,8 @@ std::string upper (std::string s) { for (auto& c : s) c = (char) std::toupper ((
 // ---------------------------------------------------------------------------------------
 // the presets Konsole starts with: both of Kevin's worlds
 // ---------------------------------------------------------------------------------------
+constexpr int kFactoryVersion = 2;   // 2 (0.7.2): Glass Beams, Dotted Eighths, Sludge, Khruangbin
+
 json KonsoleRig::factory()
 {
     json presets = json::array();
@@ -138,7 +141,107 @@ json KonsoleRig::factory()
         p["stomp"] = { "swell", "det", "shim", "frz" };
         presets.push_back (p);
     }
-    return json { { "v", 1 }, { "presets", presets }, { "current", 0 }, { "learnt", json::object() }, { "interfaceDbu", 6.0 } };
+    // Glass Beams: warbly, Eastern-tinged psych. Vibrato and tape, a phaser and a fuzz to step on
+    {
+        json p;
+        p["name"] = "Glass Beams"; p["bpm"] = 96; p["mode"] = 0; p["glide"] = 2; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "tape" }, { "i", 1 }, { "lo", 0.2 }, { "hi", 0.9 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.4f } }),
+            blk ("face", "face", Pre, { { "fuzz", 0.6f }, { "volume", 6.0f } }, false),
+            blk ("amp", "amp", Pre, { { "voice", 0 }, { "gain", 0.3f }, { "bass", 0.4f }, { "treble", 0.75f }, { "presence", 0.6f } }),
+            blk ("cab", "cab", Pre, { { "size", 0 }, { "bright", 0.55f }, { "room", 0.15f } }),
+            blk ("vib", "vibrato", Post, { { "rate", 4.5f }, { "depth", 0.3f }, { "wow", 0.5f } }),
+            blk ("phaser", "phaser", Post, { { "rate", 0.15f }, { "depth", 0.7f }, { "reso", 0.4f }, { "stages", 0 }, { "mix", 0.45f } }, false),
+            blk ("tape", "tape", Post, { { "time", 360 }, { "feedback", 0.35f }, { "mix", 0.3f }, { "wow", 0.4f } }),
+            blk ("spring", "spring", Post, { { "dwell", 0.6f }, { "mix", 0.3f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Warble"),
+            mkScene ("Phase", { { "phaser", true }, { "vib", false } }),
+            mkScene ("Echo", json::object(), { { "tape", { { "1", 0.6 }, { "2", 0.4 } } } }),
+            mkScene ("Fuzz", { { "face", true } }, { { "tape", { { "2", 0.25 } } } }) });
+        p["stomp"] = { "vib", "phaser", "face", "tape" };
+        presets.push_back (p);
+    }
+    // Dotted Eighths: Explosions in the Sky. Clean picking into a dotted-eighth delay, a dirty
+    // lane to build into, and a hall that grows with it. Like Wall of Light, Lane A is the
+    // dirt and Lane B the clean, so the pedal's heel is clean and its toe the build
+    {
+        json p;
+        p["name"] = "Dotted Eighths"; p["bpm"] = 120; p["mode"] = 0; p["glide"] = 8; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.05; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "blend" } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.3f } }),
+            blk ("rat", "rat", LaneA, { { "dist", 0.3f }, { "filter", 0.3f }, { "volume", 4.0f } }),
+            blk ("dirt", "amp", LaneA, { { "voice", 1 }, { "gain", 0.5f }, { "master", 5.0f } }),
+            blk ("dirtcab", "cab", LaneA, { { "size", 1 }, { "bright", 0.45f } }),
+            blk ("clean", "amp", LaneB, { { "voice", 0 }, { "gain", 0.4f }, { "treble", 0.65f } }),
+            blk ("cleancab", "cab", LaneB, { { "size", 1 } }),
+            blk ("trem", "trem", Post, { { "sync", 4 }, { "depth", 0.8f }, { "shape", 2 }, { "mode", 2 } }, false),
+            blk ("dig", "digital", Post, { { "sync", 3 }, { "feedback", 0.45f }, { "mix", 0.38f }, { "duck", 0.3f } }),
+            blk ("hall", "hall", Post, { { "decay", 6 }, { "size", 0.9f }, { "pre", 40 }, { "mix", 0.3f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Pick", json::object(), json::object(), 0.05),
+            mkScene ("Pulse", { { "trem", true } }, json::object(), 0.05),
+            mkScene ("Build", json::object(), { { "hall", { { "3", 0.38 } } } }, 0.5),
+            mkScene ("Crescendo", json::object(), { { "dig", { { "1", 0.6 } } }, { "hall", { { "0", 9.0 }, { "3", 0.45 } } } }, 0.85) });
+        p["stomp"] = { "rat", "trem", "dig", "hall" };
+        presets.push_back (p);
+    }
+    // Sludge: Neurosis and Isis. Two heavy amps, a sub octave for the floor, and a quiet scene
+    {
+        json p;
+        p["name"] = "Sludge"; p["bpm"] = 70; p["mode"] = 0; p["glide"] = 1; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "blend" } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -50 }, { "release", 60 }, { "range", -80 } }),
+            blk ("sub", "sub", Pre, { { "sub", 0.85f }, { "tone", 0.3f } }, false),
+            blk ("muff", "muff", LaneA, { { "sustain", 0.7f }, { "tone", 0.5f }, { "mids", 2 }, { "tight", 1 } }),
+            blk ("ampA", "amp", LaneA, { { "voice", 2 }, { "gain", 0.6f }, { "bass", 0.65f }, { "mid", 0.4f }, { "sag", 0.7f }, { "master", 2.5f } }),
+            blk ("cabA", "cab", LaneA, { { "size", 2 }, { "bright", 0.4f } }),
+            blk ("rat", "rat", LaneB, { { "dist", 0.75f }, { "filter", 0.35f } }),
+            blk ("ampB", "amp", LaneB, { { "voice", 2 }, { "gain", 0.45f }, { "mid", 0.55f }, { "presence", 0.6f }, { "master", 2.5f } }),
+            blk ("cabB", "cab", LaneB, { { "size", 2 }, { "bright", 0.5f } }),
+            blk ("room", "room", Post, { { "size", 0.75f }, { "decay", 1.6f }, { "early", 0.45f }, { "mix", 0.25f } }),
+            blk ("frz", "freeze", Post) });
+        p["scenes"] = json::array ({
+            mkScene ("Riff"),
+            mkScene ("Floor", { { "sub", true } }),
+            mkScene ("Doom", { { "sub", true } }, { { "room", { { "3", 0.4 } } } }),
+            mkScene ("Quiet", { { "muff", false }, { "rat", false } }, { { "ampA", { { "0", 0.15 } } }, { "ampB", { { "0", 0.15 } } } }) });
+        p["stomp"] = { "sub", "muff", "rat", "room" };
+        presets.push_back (p);
+    }
+    // Khruangbin: round, dry-ish cleans, chorus, a slapback and a spring, and a fuzz for the lead
+    {
+        json p;
+        p["name"] = "Khruangbin"; p["bpm"] = 100; p["mode"] = 0; p["glide"] = 2; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "tape" }, { "i", 1 }, { "lo", 0.1 }, { "hi", 0.85 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.4f }, { "gain", 1 } }),
+            blk ("octf", "octfuzz", Pre, { { "fuzz", 0.6f }, { "octave", 0.8f }, { "volume", 3.0f } }, false),
+            blk ("amp", "amp", Pre, { { "voice", 0 }, { "gain", 0.4f }, { "bass", 0.45f }, { "mid", 0.4f }, { "treble", 0.65f } }),
+            blk ("cab", "cab", Pre, { { "size", 0 }, { "bright", 0.55f }, { "room", 0.15f } }),
+            blk ("chorus", "chorus", Post, { { "rate", 0.6f }, { "depth", 0.7f }, { "mix", 0.45f }, { "tone", 0.4f } }),
+            blk ("tape", "tape", Post, { { "time", 120 }, { "feedback", 0.15f }, { "mix", 0.3f }, { "wow", 0.35f } }),
+            blk ("spring", "spring", Post, { { "dwell", 0.65f }, { "mix", 0.35f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Groove"),
+            mkScene ("Dry", { { "chorus", false } }, { { "spring", { { "1", 0.2 } } } }),
+            mkScene ("Dub", json::object(), { { "tape", { { "0", 420.0 }, { "1", 0.7 }, { "2", 0.4 } } } }),
+            mkScene ("Lead", { { "octf", true } }) });
+        p["stomp"] = { "octf", "chorus", "tape", "spring" };
+        presets.push_back (p);
+    }
+    return json { { "v", 1 }, { "factory", kFactoryVersion }, { "presets", presets }, { "current", 0 }, { "learnt", json::object() }, { "interfaceDbu", 6.0 } };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -154,6 +257,19 @@ void KonsoleRig::load()
     if (f) doc = json::parse (f, nullptr, false);
     if (! doc.is_object() || ! doc.contains ("presets") || ! doc["presets"].is_array() || doc["presets"].empty()) doc = factory();
     if (! doc.contains ("learnt") || ! doc["learnt"].is_object()) doc["learnt"] = json::object();
+    // newer starter presets join the end of the list once; a preset you renamed or deleted
+    // doesn't come back after that
+    if (doc.value ("factory", 1) < kFactoryVersion)
+    {
+        const auto f = factory();
+        for (const auto& fp : f["presets"])
+        {
+            bool have = false;
+            for (const auto& q : doc["presets"]) if (q.value ("name", std::string()) == fp.value ("name", std::string())) have = true;
+            if (! have && (int) doc["presets"].size() < 32) doc["presets"].push_back (fp);
+        }
+        doc["factory"] = kFactoryVersion;
+    }
     interfaceDbu().store (doc.value ("interfaceDbu", 6.0f));
     current = std::clamp (doc.value ("current", 0), 0, (int) doc["presets"].size() - 1);
     // the working copy, if it was being edited when Konsole last stopped
@@ -471,7 +587,7 @@ std::string KonsoleRig::catalogueJson() const
                             { "choices", p.choices }, { "log", p.log }, { "main", p.main } });
         list.push_back ({ { "type", d->type }, { "name", d->name }, { "cat", categoryName (d->category) }, { "tail", d->flow == Flow::Tail },
                           { "blurb", d->blurb }, { "from", d->inspired }, { "cost", costOf (d->type) }, { "heavy", d->heavy }, { "nam", d->nam },
-                          { "params", ps } });
+                          { "params", ps }, { "presets", [&] { json a = json::array(); for (const auto& bp : blockPresets (d->type)) a.push_back (bp.name); return a; }() } });
     }
     return json { { "t", "konCatalogue" }, { "blocks", list } }.dump();
 }
@@ -496,6 +612,7 @@ std::string KonsoleRig::stateJson() const
         json e { { "uid", uid }, { "type", b["type"] }, { "name", d->name }, { "sec", b.value ("sec", 0) }, { "on", onIn (b, scene) }, { "v", v }, { "sceneOwn", own } };
         if (b.contains ("mv")) e["mv"] = b["mv"];
         if (b.contains ("cap")) e["cap"] = b["cap"];
+        if (b.contains ("bp")) e["bp"] = b["bp"];
         auto* self = const_cast<KonsoleRig*> (this);
         if (auto* blk = self->eng.block (uid)) { const auto st = blk->status(); if (! st.empty()) e["status"] = st; }
         if (d->nam) if (auto* nb = dynamic_cast<NamAmp*> (self->eng.block (uid))) e["withCab"] = nb->hasCab();
@@ -631,9 +748,30 @@ std::string KonsoleRig::message (const json& m)
         const bool own = m.value ("sceneOnly", false) || (sc.contains ("v") && sc["v"].contains (uid) && sc["v"][uid].contains (key));
         if (own) sc["v"][uid][key] = v;
         else (*b)["v"][(size_t) i] = v;
+        b->erase ("bp");
         eng.setValue (uid, i, v, 0.0f);
         touched();
         return {};   // the phone already shows it; a full state follows on the next change of layout
+    }
+    if (op == "blockPreset")
+    {
+        // a starting point: every control to the preset's value (unnamed ones to their defaults),
+        // and no scene keeps its own value for this block any more
+        const std::string uid = m.value ("uid", std::string());
+        auto* b = findBlock (uid);
+        const auto* d = b ? findDef ((*b)["type"]) : nullptr;
+        if (d == nullptr) return {};
+        const auto& list = blockPresets (d->type);
+        const int i = m.value ("i", -1);
+        if (i < 0 || i >= (int) list.size()) return {};
+        const auto v = presetValues (*d, list[(size_t) i]);
+        for (size_t k = 0; k < v.size(); ++k) (*b)["v"][k] = v[k];
+        (*b)["bp"] = list[(size_t) i].name;
+        for (auto& sc : p["scenes"]) if (sc.contains ("v")) sc["v"].erase (uid);
+        for (size_t k = 0; k < v.size(); ++k) eng.setValue (uid, (int) k, v[k], 0.15f);
+        touched();
+        if (mark) mark ("Konsole: " + std::string (d->name) + " preset " + list[(size_t) i].name);
+        return stateJson();
     }
     if (op == "allScenes")
     {
