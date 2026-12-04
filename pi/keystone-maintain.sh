@@ -62,6 +62,41 @@ if [ "$FLOOR_CHANGED" = 1 ]; then
     log "Restarting Keystone once so it finds the floor screen and lights"
     systemctl restart --no-block keystone
 fi
+# the pedal lights' own program (0.6.20): the Pixel Trinkey shows up as a small drive called
+# CIRCUITPY. When the package's boot.py or code.py differs from the Trinkey's, it's copied on.
+# A new code.py starts by itself; a new boot.py only runs when the Trinkey restarts, so it's
+# restarted through its Python console (Keystone finds it again within a few seconds). A
+# Trinkey without CircuitPython (no CIRCUITPY drive) still needs setting up once on a computer.
+TK="$CUR/pi/trinkey"
+TDEV="$(blkid -L CIRCUITPY 2>/dev/null | head -1)"
+if [ -d "$TK" ] && [ -n "$TDEV" ] && ls /dev/serial/by-id/ 2>/dev/null | grep -q Trinkey; then
+    TMNT=/run/keystone-trinkey
+    mkdir -p "$TMNT"
+    if mount -t vfat -o noatime "$TDEV" "$TMNT" 2>/dev/null; then
+        TCOPIED=""
+        for f in boot.py code.py; do
+            if [ -f "$TK/$f" ] && ! cmp -s "$TK/$f" "$TMNT/$f"; then
+                cp "$TK/$f" "$TMNT/$f" && sync && TCOPIED="$TCOPIED $f"
+            fi
+        done
+        umount "$TMNT" 2>/dev/null
+        if [ -n "$TCOPIED" ]; then
+            log "Updated the pedal lights' program on the Trinkey:$TCOPIED"
+            if echo "$TCOPIED" | grep -q boot.py; then
+                CON="$(ls /dev/serial/by-id/*Trinkey*-if00 2>/dev/null | head -1)"
+                if [ -n "$CON" ]; then
+                    stty -F "$CON" raw -echo 2>/dev/null
+                    { printf '\003'; sleep 0.5; printf '\r'; sleep 0.5
+                      printf 'import microcontroller\r'; sleep 0.3
+                      printf 'microcontroller.reset()\r'; sleep 0.3; } > "$CON" 2>/dev/null
+                    log "Restarted the Trinkey so its new boot.py runs"
+                fi
+            fi
+        fi
+    else
+        log "Couldn't open the Trinkey's drive to update the pedal lights"
+    fi
+fi
 # the watchdogs (0.6.15): the Pi's hardware watchdog, kept going by systemd, reboots the Pi
 # if it locks up; a kernel panic reboots after 5 s. Both take effect straight away.
 if [ -f "$CUR/pi/keystone-watchdog.conf" ] && ! cmp -s "$CUR/pi/keystone-watchdog.conf" /etc/systemd/system.conf.d/keystone-watchdog.conf; then

@@ -43,10 +43,10 @@ The strand runs: Trinkey, left eye, right eye, Phone, Watch, Projector, Audio, m
 
 1. Plug the Trinkey into a computer. If a drive called CIRCUITPY appears, go to step 3.
 2. Otherwise it needs CircuitPython: download the .uf2 for the Pixel Trinkey from circuitpython.org, double-tap the Trinkey's reset button so a drive called TRINKEYBOOT (or similar) appears, and drag the .uf2 onto it. CIRCUITPY appears a few seconds later.
-3. Copy `pi/trinkey/boot.py` and `pi/trinkey/code.py` onto CIRCUITPY, replacing what's there, then unplug it.
+3. Since 0.6.20 the Pi does this step itself: each time Keystone starts it copies `pi/trinkey/boot.py` and `pi/trinkey/code.py` onto CIRCUITPY if they've changed (restarting the Trinkey for a new boot.py), so firmware updates reach the lights too. Copying them on by hand still works.
 4. Screw the strand's three input wires into the Trinkey's terminals: 5V, Data and GND (Clock stays empty). Plug the Trinkey straight into one of the Pi's USB ports.
 
-The Trinkey's own little light blinks amber while it waits for Keystone, goes dim teal once Keystone is talking to it, and shows red if boot.py is missing. If Keystone stops, the strand goes dark after five seconds. Keystone's log says when it finds the Trinkey.
+From power-on until Keystone's first frame the strand plays a rainbow wave left to right across the lid (0.6.20), which fades into Keystone's lights when it starts; it doesn't come back until the Trinkey next powers up. The Trinkey's own little light blinks amber while it waits for Keystone, goes dim teal once Keystone is talking to it, and shows red if boot.py is missing. If Keystone stops, the strand goes dark after five seconds. Keystone's log says when it finds the Trinkey.
 
 ## The floor screen
 
