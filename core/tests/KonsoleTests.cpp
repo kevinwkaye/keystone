@@ -2,6 +2,7 @@
 // promises, CPU per block, and renders of the DI library for listening.
 //
 //   konsole_tests                      all checks, writes bench-konsole.md
+//   konsole_tests --presets <di> <out> the starter presets, every scene, through four DI takes
 //   konsole_tests --render <di> <out>  every block's presets through the DI takes, as WAVs
 #include "../src/kon/Konsole.h"
 #include "../src/kon/Block.h"
@@ -409,6 +410,46 @@ static int render (const fs::path& di, const fs::path& out, const std::vector<st
     return 0;
 }
 
+// the starter presets, every scene, through a few takes: what to listen to first
+static int renderPresets (const fs::path& di, const fs::path& out)
+{
+    fs::create_directories (out);
+    const fs::path dir = fs::temp_directory_path() / "konsole_render";
+    fs::remove_all (dir); fs::create_directories (dir / "caps");
+    const char* takes[] = { "01_clean_noodle", "02_open_chords", "08_big_chords", "09_low_tuning" };
+    for (int p = 0; ; ++p)
+    {
+        Konsole k; k.prepare (kSr, kBlock);
+        ks::kon::KonsoleRig rig (k, dir.string(), (dir / "caps").string());
+        rig.load();
+        for (int i = 0; i < p; ++i) rig.stepPreset (1);
+        const auto st = nlohmann::json::parse (rig.stateJson());
+        if (p > 0 && st.value ("preset", 0) == 0) break;   // wrapped round
+        const std::string pname = st.value ("name", std::string ("Preset"));
+        rig.activate (true);
+        for (int sc = 0; sc < ks::kon::KonsoleRig::kScenes; ++sc)
+        {
+            rig.tapSwitch (sc);
+            const auto f = rig.floor();
+            std::vector<float> settle ((size_t) (20 * kSr), 0.0f);   // glides land, tails die
+            runRig (k, settle);
+            for (const char* t : takes)
+            {
+                auto in = readWav (di / (std::string (t) + ".wav"));
+                if (in.empty()) continue;
+                for (auto& x : in) x *= 0.355f;   // -9 dB: the DI went in hot (0 dBFS hits), the spec is -12 to -6
+                auto pad = in; pad.resize (in.size() + (size_t) (4 * kSr), 0.0f);
+                std::string file = pname + " - " + std::string (1, (char) ('A' + sc)) + " " + f.names[(size_t) sc] + " - " + t + ".wav";
+                writeWav (out / file, runRig (k, pad));
+                runRig (k, settle);
+            }
+            std::printf ("rendered %s, scene %s\n", pname.c_str(), f.names[(size_t) sc].c_str());
+        }
+    }
+    fs::remove_all (dir);
+    return 0;
+}
+
 // what the renders play: every block on its own at its defaults (a cab after drives and amps
 // so they sound as they would), then two whole rigs
 static std::vector<std::pair<std::string, RigSpec>> listeningRigs()
@@ -531,6 +572,7 @@ static void controller (const char* capture)
 int main (int argc, char** argv)
 {
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
+    if (argc >= 4 && std::string (argv[1]) == "--presets") return renderPresets (argv[2], argv[3]);
     if (argc >= 4 && std::string (argv[1]) == "--render") return render (argv[2], argv[3], listeningRigs());
     const char* capture = argc > 1 ? argv[1] : nullptr;
     controller (capture);

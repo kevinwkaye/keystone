@@ -211,28 +211,44 @@ class Swell final : public Block
 {
 public:
     Swell() : Block (swellDef()) {}
-    void prepare (float s, int) override { sr = s; fastE.set (0.001f, 0.02f, sr); slowE.set (0.02f, 0.15f, sr); reset(); }
-    void reset() override { fastE.reset(); slowE.reset(); pos = 1; quiet = 0; }
+    void prepare (float s, int) override
+    {
+        sr = s; fastE.set (0.001f, 0.02f, sr); slowE.set (0.02f, 0.15f, sr);
+        duck = 1.0f - std::exp (-1.0f / (0.006f * sr));   // a restart fades the old note out over ~6 ms
+        reset();
+    }
+    void reset() override { fastE.reset(); slowE.reset(); pos = 1; since = 1 << 30; peak = 0; dipped = true; out = 1; }
     void update (const float* v) override { sense = v[0]; rise = v[1]; curve = (int) v[2]; }
     void process (float* io, int n, const Ctx& c) override
     {
         const float step = 1.0f / (rise * sr);
         const float* k = c.key != nullptr ? c.key : io;
+        const float thr = 1.6f + 2.0f * (1.0f - sense);
+        const int afterRise = (int) ((rise + 0.15f) * sr);
         for (int i = 0; i < n; ++i)
         {
             const float f = fastE.process (k[i]), s = slowE.process (k[i]);
-            // a new note: the fast envelope jumps well above the slow one
+            peak = std::max (peak, s);
+            if (s < 0.35f * peak || s < 0.0005f) dipped = true;   // the last note has died away
+            // a new note: the fast envelope jumps well above the slow one. Straight after a
+            // note has faded that's enough; while one still rings it has to be a clear new
+            // pick once the swell has finished, so a strum's later strings and a ringing
+            // chord's beating never restart it
             const float ratio = f / (s + 1e-5f);
-            if (f > 0.002f && ratio > 1.6f + 2.0f * (1.0f - sense) && quiet > (int) (0.04f * sr)) { pos = 0; quiet = 0; }
-            ++quiet;
+            const bool onset = f > 0.002f && since > (int) (0.06f * sr)
+                            && ((dipped && ratio > thr) || (since > afterRise && ratio > thr * 1.3f));
+            if (onset) { pos = 0; since = 0; peak = s; dipped = false; }
+            ++since;
             pos = std::min (1.0f, pos + step);
             const float g = curve == 0 ? pos : curve == 1 ? smoothstep (pos) : pos * pos * pos;
-            io[i] *= g;
+            out = g < out ? out + (g - out) * duck : g;   // down smoothly, up with the swell
+            io[i] *= out;
         }
     }
 private:
-    float sr = 48000, sense = 0.6f, rise = 0.6f, pos = 1;
-    int curve = 1, quiet = 0;
+    float sr = 48000, sense = 0.6f, rise = 0.6f, pos = 1, peak = 0, out = 1, duck = 0.003f;
+    int curve = 1, since = 1 << 30;
+    bool dipped = true;
     EnvFollow fastE, slowE;
 };
 

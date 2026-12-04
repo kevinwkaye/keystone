@@ -56,9 +56,9 @@ json KonsoleRig::factory()
         p["blocks"] = json::array ({
             blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -62 } }),
             blk ("muff", "muff", LaneA, { { "sustain", 0.7f }, { "tone", 0.45f }, { "tight", 1 } }),
-            blk ("ampA", "amp", LaneA, { { "voice", 2 }, { "gain", 0.35f }, { "mid", 0.45f } }),
+            blk ("ampA", "amp", LaneA, { { "voice", 2 }, { "gain", 0.35f }, { "mid", 0.45f }, { "master", 4.0f } }),
             blk ("cabA", "cab", LaneA, { { "size", 2 }, { "bright", 0.4f } }),
-            blk ("ampB", "amp", LaneB, { { "voice", 0 }, { "gain", 0.4f }, { "treble", 0.65f } }),
+            blk ("ampB", "amp", LaneB, { { "voice", 0 }, { "gain", 0.4f }, { "treble", 0.65f }, { "master", -1.5f } }),
             blk ("cabB", "cab", LaneB, { { "size", 1 }, { "bright", 0.6f } }),
             blk ("trem", "trem", LaneB, { { "depth", 0.5f }, { "sync", 4 } }, false),
             blk ("dig", "digital", Post, { { "sync", 3 }, { "mix", 0.3f }, { "feedback", 0.4f } }),
@@ -83,7 +83,7 @@ json KonsoleRig::factory()
         p["expr"] = { { "to", "block" }, { "uid", "tape" }, { "i", 1 }, { "lo", 0.15 }, { "hi", 0.95 } };
         p["blocks"] = json::array ({
             blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.4f } }),
-            blk ("face", "face", Pre, { { "fuzz", 0.6f } }, false),
+            blk ("face", "face", Pre, { { "fuzz", 0.6f }, { "volume", 6.0f } }, false),
             blk ("amp", "amp", Pre, { { "voice", 0 }, { "gain", 0.45f }, { "bass", 0.45f }, { "treble", 0.6f } }),
             blk ("cab", "cab", Pre, { { "size", 0 }, { "bright", 0.5f } }),
             blk ("vibe", "vibe", Post, { { "speed", 1.8f }, { "intensity", 0.75f } }),
