@@ -331,7 +331,7 @@ var KS = (function () {
         var tt = takeTitle(tk.name, tk.song);
         return '<button type="button" class="row" data-take="' + esc(tk.name) + '"><span><span class="t">' + esc(tt.t) + '</span><span class="s">' + esc(tt.s) + '</span></span><span class="r muted">' + clock(tk.seconds) + ' ›</span></button>';
       }).join('');
-    return '<section class="screen" style="gap:14px">' + header('Recorder', { id: 'play', label: 'Play' }, recPill()) + live + settings +
+    return '<section class="screen" style="gap:14px">' + header('Recorder', { id: 'health', label: 'Rig' }, recPill()) + live + settings +
       '<section class="group"><h2 class="label">Takes on Keystone' + (S.takesFree ? ', ' + fmtBytes(S.takesFree) + ' free' : '') + '</h2>' + list + '</section>' +
       '<div class="small">Takes are kept in Keystone\'s Recordings folder: a WAV with your dry bass on the left and the rig on the right, the room track beside it, and the song changes and Keeps marked. When Keystone runs low on space the oldest takes go first.</div>' +
       nav('health') + '</section>';
@@ -684,14 +684,6 @@ var KS = (function () {
     if (!p.video) return { num: '--', name: 'No video yet', sub: p.problem || 'Send one from Rig, Send files' };
     return { num: 'ON', name: p.video.replace(/\.[^.]+$/, ''), sub: 'Looping on the amp' };
   }
-  function visualCard() {
-    if (!proj()) return '';
-    var w = nowShowing();
-    return '<button type="button" class="card viscard" data-go="visuals" aria-label="Open Visuals">' +
-      '<span class="label" style="display:flex;justify-content:space-between;width:100%"><span>Visuals</span></span>' +
-      '<span style="display:flex;align-items:center;gap:10px;width:100%">' + flip(w.num) +
-      '<span style="display:flex;flex-direction:column;min-width:0;flex:1;text-align:left"><span class="vname">' + esc(w.name) + '</span><span class="small">' + esc(w.sub) + '</span></span>' + ICON.right + '</span></button>';
-  }
   // the Successpit loop's scenes and how each reacts (0.6.1), as in core/include/keystone/Visuals.h
   var SCENES = [['TV static', 3], ['Test card', 3], ['Square tunnel', 1], ['Blocky plasma', 2], ['Copper bars', 2], ['Hypnotic rings', 1], ['Checker floor', 0], ['Static', 3],
     ['Logo wave', 3], ['Pixel kaleidoscope', 1], ['Checker tunnel', 1], ['Oscilloscope', 4], ['Starfield', 0], ['Synthwave sun', 0], ['Moiré ripples', 2], ['Pixel rain', 3],
@@ -792,77 +784,155 @@ var KS = (function () {
     else { var top = document.querySelector('.screen .top'); if (top) top.insertAdjacentHTML('afterend', html); }
   }
   function ago(sec) { return sec < 0 ? 'never' : sec < 60 ? sec + ' s ago' : Math.round(sec / 60) + ' min ago'; }
-  // Hev reads the Health list: happy when it's all green, unsure at amber, worried at red
+  // Rig's status rows, each tagged with the tile it lives under (0.6.23)
+  var RIG_TILES = { keystone: 'Keystone', controls: 'Controls', connection: 'Connection', kal: 'Kaleidoscope', files: 'Files', updates: 'Updates' };
+  function healthRows() {
+    var h = S.health, c = connected(), rows = [];
+    if (!c || !h) { rows.push({ g: 'connection', n: 'Phone link', d: S.linkDetail || 'Looking for Keystone', ok: false, st: c ? 'WAITING' : 'SEARCHING' }); return rows; }
+    rows.push({ g: 'keystone', n: 'Interface', d: h.audio.text, ok: h.audio.ok, bad: !h.audio.ok });
+    rows.push({ g: 'controls', n: 'Footswitches', d: h.fs.text + (h.fs.ago >= 0 ? ', last press ' + ago(h.fs.ago) + ' (' + h.fs.last + ')' : ''), ok: h.fs.ok });
+    rows.push({ g: 'controls', n: 'Expression', d: h.exp.ago < 0 ? 'Not moved yet' : 'At ' + Math.round(h.exp.pos * 100) + '%, moved ' + ago(h.exp.ago) + (h.exp.cal ? '' : ', not calibrated') + (h.exp.rev ? ', reversed' : ''), ok: h.exp.ago >= 0, quiet: h.exp.ago < 0, st: h.exp.ago < 0 ? 'IDLE' : 'OK' });
+    rows.push({ g: 'keystone', n: 'Output', d: h.out.db + ' dB peak' + (h.out.lim > 0.5 ? ', limiter working ' + h.out.lim.toFixed(1) + ' dB' : ', limiter idle'), ok: true });
+    rows.push({ g: 'keystone', n: 'Processor', d: h.laptop.cpu + '%, ' + (h.laptop.dropouts ? h.laptop.dropouts + ' dropouts, ' + h.laptop.recent + ' in the last minute' : 'no dropouts') + (h.laptop.light ? ', effects light' : ''), ok: h.laptop.cpu <= 80 && h.laptop.recent === 0 });
+    var sy = h.sys;
+    if (sy) {
+      if (sy.temp >= 0) rows.push({ g: 'keystone', n: 'Temperature', d: Math.round(sy.temp) + '°C' + (sy.fan >= 0 ? (sy.fan > 0 ? ', fan ' + sy.fan.toLocaleString('en-GB') + ' rpm' : ', fan resting') : '') + (sy.temp >= 80 ? ', slowing down to cool' : sy.temp >= 75 ? ', running hot' : ''),
+        ok: sy.temp < 75, bad: sy.temp >= 80, st: sy.temp >= 80 ? 'HOT' : sy.temp >= 75 ? 'WARM' : 'OK' });
+      if (sy.power) rows.push({ g: 'keystone', n: 'Power', d: sy.uv ? 'Voltage dipping now: use the official 27 W supply' : sy.uvEver ? 'Dipped since start, steady now' : sy.thr ? 'Slowed for heat' : sy.thrEver ? 'Slowed earlier, fine now' : 'Steady since start',
+        ok: !sy.uv && !sy.uvEver && !sy.thr && !sy.thrEver, bad: sy.uv || sy.thr, st: sy.uv ? 'LOW' : sy.uvEver ? 'DIPPED' : sy.thr ? 'SLOWED' : sy.thrEver ? 'CHECK' : 'OK' });
+      rows.push({ g: 'keystone', n: 'USB link', d: sy.reconnects ? 'Interface dropped and came back ' + sy.reconnects + (sy.reconnects === 1 ? ' time' : ' times') + ': check the USB cable' : 'Interface never dropped since start',
+        ok: !sy.reconnects, st: sy.reconnects ? 'CHECK' : 'OK' });
+      if (sy.free >= 0) rows.push({ g: 'keystone', n: 'Storage', d: (sy.free >= 10240 ? Math.round(sy.free / 1024) + ' GB' : (sy.free / 1024).toFixed(1) + ' GB') + ' free' + (sy.free < 5120 ? ': the recorder is clearing your oldest takes' : ''),
+        ok: sy.free >= 5120, st: sy.free >= 5120 ? 'OK' : 'LOW' });
+      if (sy.memTotal > 0) rows.push({ g: 'keystone', n: 'Memory', d: sy.memUsed.toLocaleString('en-GB') + ' MB of ' + (sy.memTotal >= 1024 ? Math.round(sy.memTotal / 1024) + ' GB' : sy.memTotal + ' MB') + ' in use',
+        ok: sy.memUsed / sy.memTotal < 0.85, st: sy.memUsed / sy.memTotal < 0.85 ? 'OK' : 'HIGH' });
+    }
+    // the watchdogs (0.6.15): systemd restarts a wedged Keystone, the Pi's chip reboots a locked Pi
+    if (h.wd) rows.push({ g: 'keystone', n: 'Watchdog', d: h.wd.text, ok: h.wd.ok, st: h.wd.ok ? 'OK' : h.wd.keystone ? 'PART' : 'OFF' });
+    // the service button on the back (0.6.2): not fitted yet is fine, a stuck one isn't
+    if (h.svc) rows.push({ g: 'controls', n: 'Service button', d: h.svc.text, ok: h.svc.ok || !h.svc.fitted, quiet: !h.svc.fitted, st: h.svc.ok ? 'OK' : h.svc.fitted ? 'CHECK' : 'NONE' });
+    if (h.watch) rows.push({ g: 'controls', n: 'Watch', d: h.watch.on ? 'Connected' + (watchInfo().v ? ', app ' + watchInfo().v : '') : 'Not connected', ok: true, quiet: !h.watch.on, st: h.watch.on ? 'ON' : 'OFF' });
+    rows.push({ g: 'connection', n: 'Phone link', d: (S.linkDetail || 'Connected') + (S.rtt != null ? ', ' + S.rtt + ' ms round trip' : ''), ok: true });
+    return rows;
+  }
+  function rowCol(r) { return r.bad ? '#E5534B' : r.quiet ? '#8A847A' : r.ok ? '#5DCAA5' : '#F0997B'; }
+  function rowList(rows) {
+    if (!rows.length) return '';
+    return '<section class="card" style="padding:4px 16px;gap:0">' + rows.map(function (r) {
+      var col = rowCol(r);
+      return '<div class="hrow"><span class="hdot" style="background:' + col + '"></span>' +
+        '<span class="hn"><span class="t">' + esc(r.n) + '</span><span class="small" style="font-size:13px">' + esc(r.d) + '</span></span>' +
+        '<span class="hst" style="color:' + col + '">' + (r.st || (r.ok ? 'OK' : 'CHECK')) + '</span></div>';
+    }).join('') + '</section>';
+  }
+  function worst(rows) {   // the light a tile shows: red, amber, green, or grey when there's nothing to say
+    if (rows.some(function (r) { return r.bad; })) return '#E5534B';
+    if (rows.some(function (r) { return !r.ok && !r.quiet; })) return '#F0997B';
+    return rows.length && rows.some(function (r) { return !r.quiet; }) ? '#5DCAA5' : '#8A847A';
+  }
+  // Hev reads the rows: happy when it's all green, unsure at amber, worried at red, and a tap takes you to the tile
   function hevCard(rows, c) {
-    var bad = rows.filter(function (r) { return r.bad; }), amber = rows.filter(function (r) { return !r.ok && !r.bad; });
+    var bad = rows.filter(function (r) { return r.bad; }), amber = rows.filter(function (r) { return !r.ok && !r.bad && !r.quiet; });
     var mood = !c ? 'asleep' : bad.length ? 'worried' : amber.length ? 'unsure' : 'happy';
+    var first = bad[0] || amber[0];
     var say = !c ? 'Looking for Keystone.' : bad.length ? bad[0].n + ' needs you now.' : amber.length ? 'Have a look at ' + amber[0].n.toLowerCase() + '.' : 'All good. Play on.';
-    var more = !c ? 'He wakes up the moment the phone finds it.' : bad.length || amber.length ? 'It\'s the ' + (bad.length ? 'red' : 'amber') + ' row below.' : 'Everything below is green.';
-    return '<section class="card" style="flex-direction:row;align-items:center;gap:16px">' + hev(mood, 88, 'Heavy for his Size, ' + mood) +
-      '<span style="display:flex;flex-direction:column;gap:4px;min-width:0"><span class="label" style="font-size:12px">Heavy for his Size says</span>' +
-      '<span style="font-size:22px;font-weight:700;line-height:1.15">' + esc(say) + '</span><span class="small">' + esc(more) + '</span></span></section>';
+    var more = !c ? 'He wakes up the moment the phone finds it.' : first ? 'Tap here, it\'s under ' + RIG_TILES[first.g] + '.' : '';
+    var inDb = S.health && c ? S.health['in'].db : null;
+    var frac = inDb == null ? 0 : Math.max(0, Math.min(1, (inDb + 60) / 60));
+    var inCol = inDb == null || inDb < -50 ? '#8A847A' : inDb > -1 ? '#F0997B' : '#5DCAA5';
+    return '<button type="button" class="card hevcard"' + (first ? ' data-rig="' + first.g + '"' : '') + '>' + hev(mood, 72, 'Heavy for his Size, ' + mood) +
+      '<span style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1"><span class="label" style="font-size:11px">Hev says</span>' +
+      '<span style="font-size:21px;font-weight:700;line-height:1.15">' + esc(say) + '</span>' + (more ? '<span class="small">' + esc(more) + '</span>' : '') +
+      (c && S.health ? '<span class="hin"><span class="small" style="font-size:12px">Bass in</span><span class="bar" style="height:8px;flex:1"><span style="display:block;height:8px;width:' + (frac * 100) + '%;background:' + inCol + '"></span></span></span>' : '') +
+      '</span></button>';
+  }
+  function rigTile(id, name, line, col, badge) {
+    var go = id === 'recorder' || id === 'visuals' ? 'data-go="' + id + '"' : 'data-rig="' + id + '"';
+    return '<button type="button" class="rtile" ' + go + '><span class="rh"><span class="hdot" style="background:' + col + '"></span><span class="rn">' + esc(name) + '</span>' +
+      (badge ? '<span class="rbadge">' + badge + '</span>' : ICON.right) + '</span><span class="small rl">' + esc(line) + '</span></button>';
+  }
+  function updatesNew() {
+    var u = S.upd || {}, h = S.health, rigV = h ? h.version : '', phoneV = phoneVersion();
+    if (!u.latest || !u.assets) return false;
+    var fw = rigV && newer(u.latest, rigV) && asset(rigDevice() === 'pi' ? /linux-arm64\.tar\.gz$/ : /-Setup\.exe$/);
+    var app = phoneV && newer(u.latest, phoneV) && asset(PHONE_APK);
+    return !!(fw || app || (canWatch() && watchNew()));
   }
   function healthScreen() {
-    var h = S.health, c = connected(), g = '#5DCAA5', o = '#F0997B', w = warnings();
+    var h = S.health, c = connected(), w = warnings(), rows = healthRows();
     var head = !c ? '<span class="small" style="color:#F0997B">Not connected</span>' : w.length ? '<span class="small" style="color:#F0997B">' + w.length + (w.length > 1 ? ' problems' : ' problem') + '</span>' : '<span class="small" style="color:#5DCAA5">All good</span>';
-    var rows = [];
-    if (!c || !h) rows.push({ n: 'Phone link', d: S.linkDetail || 'Looking for Keystone', ok: false, st: c ? 'WAITING' : 'SEARCHING' });
-    else {
-      rows.push({ n: 'Audio interface', d: h.audio.text, ok: h.audio.ok });
-      rows.push({ n: 'Footswitches', d: h.fs.text + (h.fs.ago >= 0 ? ', last press ' + ago(h.fs.ago) + ' (' + h.fs.last + ')' : ''), ok: h.fs.ok });
-      rows.push({ n: 'Expression', d: h.exp.ago < 0 ? 'Not moved yet' : 'At ' + Math.round(h.exp.pos * 100) + '%, moved ' + ago(h.exp.ago) + (h.exp.cal ? '' : ', not calibrated') + (h.exp.rev ? ', reversed' : ''), ok: h.exp.ago >= 0, st: h.exp.ago < 0 ? 'IDLE' : 'OK' });
-      rows.push({ n: 'Output', d: h.out.db + ' dB peak' + (h.out.lim > 0.5 ? ', limiter working ' + h.out.lim.toFixed(1) + ' dB' : ', limiter idle'), ok: true });
-      rows.push({ n: hostName(true), d: 'CPU ' + h.laptop.cpu + '%, ' + (h.laptop.dropouts ? h.laptop.dropouts + ' dropouts, ' + h.laptop.recent + ' in the last minute' : 'no dropouts') + (h.laptop.light ? ', effects light' : '') + ', up ' + Math.round(h.uptime / 60) + ' min', ok: h.laptop.cpu <= 80 && h.laptop.recent === 0 });
-      // the machine itself (0.5.8): temperature and power on the Pi, the interface, storage, memory
-      var sy = h.sys;
-      if (sy) {
-        if (sy.temp >= 0) rows.push({ n: 'Temperature', d: Math.round(sy.temp) + '\u00B0C' + (sy.fan >= 0 ? (sy.fan > 0 ? ', fan ' + sy.fan.toLocaleString('en-GB') + ' rpm' : ', fan resting') : '') + (sy.temp >= 80 ? ', slowing down to cool' : sy.temp >= 75 ? ', running hot' : ''),
-          ok: sy.temp < 75, bad: sy.temp >= 80, st: sy.temp >= 80 ? 'HOT' : sy.temp >= 75 ? 'WARM' : 'OK' });
-        if (sy.power) rows.push({ n: 'Power', d: sy.uv ? 'Voltage dipping now: use the official 27 W supply' : sy.uvEver ? 'Dipped since start, steady now' : sy.thr ? 'Slowed for heat' : sy.thrEver ? 'Slowed earlier, fine now' : 'Steady since start',
-          ok: !sy.uv && !sy.uvEver && !sy.thr && !sy.thrEver, bad: sy.uv || sy.thr, st: sy.uv ? 'LOW' : sy.uvEver ? 'DIPPED' : sy.thr ? 'SLOWED' : sy.thrEver ? 'CHECK' : 'OK' });
-        rows.push({ n: 'Interface', d: sy.reconnects ? 'Dropped and came back ' + sy.reconnects + (sy.reconnects === 1 ? ' time' : ' times') + ' since start: check the USB cable' : 'Never dropped since start',
-          ok: !sy.reconnects, st: sy.reconnects ? 'CHECK' : 'OK' });
-        if (sy.free >= 0) rows.push({ n: 'Storage', d: (sy.free >= 10240 ? Math.round(sy.free / 1024) + ' GB' : (sy.free / 1024).toFixed(1) + ' GB') + ' free' + (sy.free < 5120 ? ': the recorder is clearing your oldest takes' : ''),
-          ok: sy.free >= 5120, st: sy.free >= 5120 ? 'OK' : 'LOW' });
-        if (sy.memTotal > 0) rows.push({ n: 'Memory', d: sy.memUsed.toLocaleString('en-GB') + ' MB of ' + (sy.memTotal >= 1024 ? Math.round(sy.memTotal / 1024) + ' GB' : sy.memTotal + ' MB') + ' in use',
-          ok: sy.memUsed / sy.memTotal < 0.85, st: sy.memUsed / sy.memTotal < 0.85 ? 'OK' : 'HIGH' });
-      }
-      // the service button on the back (0.6.2): not fitted yet is fine, a stuck one isn't
-      if (h.svc) rows.push({ n: 'Service button', d: h.svc.text, ok: h.svc.ok || !h.svc.fitted, st: h.svc.ok ? 'OK' : h.svc.fitted ? 'CHECK' : 'NONE' });
-      // the watchdogs (0.6.15): systemd restarts a wedged Keystone, the Pi's chip reboots a locked Pi
-      if (h.wd) rows.push({ n: 'Watchdog', d: h.wd.text, ok: h.wd.ok, st: h.wd.ok ? 'OK' : h.wd.keystone ? 'PART' : 'OFF' });
-      rows.push({ n: 'Phone link', d: (S.linkDetail || '') + (S.rtt != null ? ', ' + S.rtt + ' ms round trip' : ''), ok: true });
-    }
-    var inDb = h ? h['in'].db : null;
-    var frac = inDb == null ? 0 : Math.max(0, Math.min(1, (inDb + 60) / 60));
-    var inCol = inDb == null || inDb < -50 ? '#8A847A' : inDb > -1 ? o : g;
-    return '<section class="screen" style="gap:14px">' + header('Rig', { id: 'play', label: 'Play' }, head) +
+    var of = function (g) { return rows.filter(function (r) { return r.g === g; }); };
+    var sy = h && h.sys, ks = of('keystone');
+    var ksLine = !h ? 'Waiting for Keystone' : (sy && sy.temp >= 0 ? Math.round(sy.temp) + '°C · ' : '') + 'CPU ' + h.laptop.cpu + '%\n' + (h.laptop.dropouts ? h.laptop.dropouts + ' dropouts' : 'No dropouts');
+    var hw = h && h.watch;
+    var ctLine = h ? (h.fs.ok ? 'Footswitches on' : 'Footswitches missing') + '\n' + (hw ? (hw.on ? 'Watch connected' : 'Watch not connected') : 'Pedal, lights, watch') : 'Footswitches, pedal';
+    var wf = S.wifi, cnLine = (wf && wf.can ? (wf.on ? 'Keystone Wi-Fi on' : 'Keystone Wi-Fi off') : 'Phone link') + (S.rtt != null ? '\n' + S.rtt + ' ms to the phone' : '');
+    var p = proj(), vs = p ? nowShowing() : null;
+    var r = rec(), rcLine = r.on ? 'Recording ' + clock(r.s) : on('rec.on') ? 'Ready' : 'Off';
+    var u = S.upd || {}, upNew = updatesNew();
+    var tiles = rigTile('keystone', hostName(true) === 'Pi' ? 'Keystone' : 'Keystone', ksLine, c ? worst(ks) : '#8A847A') +
+      rigTile('controls', 'Controls', ctLine, c ? worst(of('controls')) : '#8A847A') +
+      rigTile('connection', 'Connection', cnLine, c ? (wf && wf.can && wf.on && !/^On/.test(wf.status || '') ? '#F0997B' : '#5DCAA5') : '#F0997B') +
+      (p ? rigTile('visuals', 'Visuals', vs.name, p.on ? (p.mode === 'black' ? '#F0997B' : '#5DCAA5') : '#8A847A') : '') +
+      rigTile('recorder', 'Recorder', rcLine, r.on ? '#E5484D' : on('rec.on') ? '#5DCAA5' : '#8A847A') +
+      rigTile('kal', 'Kaleidoscope', S.kal && S.kal.gigLock ? 'Gig lock on' : 'Fourteen pedals to play with', '#8A847A') +
+      rigTile('files', 'Files', 'Send captures, videos\nor a report', S.report && S.report.busy || S.files && S.files.busy ? '#F0C27B' : '#8A847A') +
+      rigTile('updates', 'Updates', upNew ? u.latest + ' is out' : u.checking ? 'Checking' : 'Up to date', upNew ? '#4B57FF' : '#8A847A', upNew ? 'NEW' : '');
+    return '<section class="screen" style="gap:12px">' + header('Rig', null, head) +
       (S.demo ? '<section class="card" style="gap:8px;border:2px solid #F0C27B"><span style="font-size:17px;font-weight:700">Demo</span><span class="small">A pretend Keystone in this phone. Switches, songs, banks, modes, the tuner and meters all work; recording, updates and captures need the real rig. It hands over to the real Keystone the moment it\'s found.</span><button type="button" class="wide" data-act="demoOff">Leave the demo</button></section>' : '') +
       hevCard(rows, c) +
-      '<section class="card" style="gap:10px"><h2 class="label">Bass in</h2><div class="bar" style="height:14px"><div style="width:' + (frac * 100) + '%;background:' + inCol + '"></div></div>' +
-      '<div style="display:flex;justify-content:space-between;font-size:14px"><span>' + esc(inputText()) + '</span><span class="muted">' + (h ? 'Input ' + h['in'].ch : '') + '</span></div></section>' +
-      '<section class="card" style="padding:6px 16px;gap:0">' + rows.map(function (r) {
-        var col = r.bad ? '#E5534B' : r.ok ? g : o;
-        return '<div style="display:flex;align-items:center;gap:12px;min-height:54px;border-bottom:1px solid #262626"><span style="width:10px;height:10px;border-radius:50%;background:' + col + ';flex:none"></span>' +
-          '<span style="display:flex;flex-direction:column;flex:1;min-width:0"><span style="font-size:17px;font-weight:500">' + esc(r.n) + '</span><span class="small" style="font-size:13px">' + esc(r.d) + '</span></span>' +
-          '<span style="font-size:13px;font-weight:700;color:' + col + '">' + (r.st || (r.ok ? 'OK' : 'CHECK')) + '</span></div>';
-      }).join('') + '</section>' +
-      (Math.round(val('output.mode')) === 2 ? '<button type="button" class="wide" data-act="asioPanel">ASIO panel (opens on the laptop)</button>' : '') +
-      bufferCard() +
+      '<div class="rtiles">' + tiles + '</div>' +
       '<div class="pair"><button type="button" class="wide" data-act="restartAudio">Restart audio</button><button type="button" class="wide" data-act="light">' + (Math.round(val('output.quality')) === 2 ? 'Effects full' : 'Effects light') + '</button></div>' +
-      '<section class="card"><h2 class="label">Kaleidoscope</h2>' + gigLockRow() + '<span class="small">Fourteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>' +
-      wifiCard() +
-      powerCard() +
-      filesCard() + reportCard() + updateCard() + watchCards() +
-      '<button type="button" class="wide" data-go="recorder">Recorder' + (rec().on ? ': recording ' + clock(rec().s) : on('rec.on') ? ': ready' : ': off') + '</button>' +
       '<div class="small">If something goes wrong on stage, a warning strip appears across the top of Play. Tap it to come here.</div>' +
       nav('health') + '</section>';
+  }
+  // the pages behind Rig's tiles
+  function setupRow(mod, title, sub) {
+    if (!S.modules.some(function (m) { return m.id === mod; })) return '';
+    return '<button type="button" class="row" data-module="' + mod + '"><span><span class="t">' + esc(title) + '</span><span class="s">' + esc(sub) + '</span></span>' + ICON.chev + '</button>';
+  }
+  function rigSubScreen() {
+    var pg = S.rigPage || 'keystone', rows = healthRows(), c = connected(), h = S.health;
+    var mine = rows.filter(function (r) { return r.g === pg; });
+    var col = worst(mine), st = !c ? 'Not connected' : col === '#E5534B' ? 'Needs you' : col === '#F0997B' ? 'Have a look' : 'All good';
+    var right = mine.length ? '<span class="small" style="color:' + (c ? (col === '#8A847A' ? '#5DCAA5' : col) : '#F0997B') + '">' + st + '</span>' : '';
+    var body = '';
+    if (pg === 'keystone') {
+      var sy = h && h.sys, t = sy && sy.temp >= 0 ? String(Math.round(sy.temp)) : '--';
+      body = '<div class="card" style="flex-direction:row;align-items:center;gap:12px"><span style="display:flex;gap:3px">' + t.split('').map(function (ch) { return '<span class="flip" style="width:30px;height:44px;font-size:26px">' + esc(ch) + '</span>'; }).join('') + '</span>' +
+          '<span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font-size:18px;font-weight:700">' + (!c ? 'Not connected' : col === '#5DCAA5' || col === '#8A847A' ? 'The ' + hostName(false) + ' is happy' : 'Have a look below') + '</span>' +
+          '<span class="small" style="font-size:13px">°C' + (h ? ' · up ' + Math.round(h.uptime / 60) + ' min · ' + esc(h.version) : '') + '</span></span></div>' +
+        rowList(mine) +
+        (Math.round(val('output.mode')) === 2 ? '<button type="button" class="wide" data-act="asioPanel">ASIO panel (opens on the laptop)</button>' : '') +
+        bufferCard() +
+        '<div class="pair"><button type="button" class="wide" data-act="restartAudio">Restart audio</button><button type="button" class="wide" data-act="light">' + (Math.round(val('output.quality')) === 2 ? 'Effects full' : 'Effects light') + '</button></div>' +
+        powerCard();
+    } else if (pg === 'controls') {
+      body = '<span class="label">Right now</span>' + rowList(mine) +
+        '<span class="label" style="margin-top:4px">Set up</span><div class="group">' +
+        setupRow('footswitches', 'Footswitch jobs', 'What each tap and hold does, learn the switches') +
+        setupRow('pedal', 'Expression pedal', 'Its job in each bank, calibrate') +
+        setupRow('bloom', 'Bloom sweep', 'What the pedal does in Glow') +
+        setupRow('lights', 'Pedal lights', 'Note ripple, input meter, sleep') +
+        setupRow('watch', 'Watch', 'Your wrist works the pedal') + '</div>' +
+        watchCards() +
+        '<span class="small">These set how you play the rig, not how it sounds, so they live here rather than on Tone.</span>';
+    } else if (pg === 'connection') {
+      body = rowList(mine) + wifiCard();
+    } else if (pg === 'kal') {
+      body = '<section class="card">' + gigLockRow() + '<span class="small">Fourteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>';
+    } else if (pg === 'files') {
+      body = filesCard() + reportCard();
+    } else if (pg === 'updates') {
+      body = updateCard() + watchCards();
+    }
+    return '<section class="screen" style="gap:12px">' + header(RIG_TILES[pg] || 'Rig', { id: 'health', label: 'Rig' }, right) + body + nav('health') + '</section>';
   }
   function nav(active) {
     function b(id, label) { return '<button type="button" data-go="' + id + '" class="' + (active === id ? 'on' : '') + '">' + label + '</button>'; }
     // Rig: health, the recorder, updates and Keystone's Wi-Fi, with a light for how it's going
     var r = rec(), dot = r.on ? '#E5484D' : !connected() || warnings().length ? '#F0997B' : '#5DCAA5';
-    var rig = ['health', 'recorder', 'take', 'listen'].indexOf(active) >= 0;
+    var rig = ['health', 'rigsub', 'recorder', 'take', 'listen'].indexOf(active) >= 0;
     return '<nav class="nav">' + b('play', kalOn() ? 'Pedals' : 'Play') + b('tuner', 'Tuner') + b('tone', 'Tone') +
       '<button type="button" data-go="health" class="rigbtn' + (rig ? ' on' : '') + '"><span class="rdot2' + (r.on ? ' rec' : '') + '" style="background:' + dot + '"></span>Rig</button></nav>';
   }
@@ -962,19 +1032,48 @@ var KS = (function () {
       '<div class="pair"><button type="button" class="wide go" data-def="save">Save as my default</button><button type="button" class="wide" data-def="reset">Reset to my default</button></div>' + after + '</section>';
   }
 
-  // which mode the footswitches are in, big and first, so it's never in doubt
-  function modePanel() {
+  // which mode the footswitches are in: one strip, with the full guide behind ?
+  function modeStrip() {
     var song = S.footMode === 1, col = song ? '#4B57FF' : BANKS[S.bank].col;
-    var keys = [['A', 'LAST SONG'], ['B', 'NEXT PART'], ['C', 'NEXT SONG'], ['D', 'DRONE']];
-    return '<div class="modep" style="border-color:' + col + '"><div class="mhead"><span style="display:flex;flex-direction:column;min-width:0">' +
-      '<span class="mk">YOUR FOOTSWITCHES NOW</span><span class="mname" style="color:' + col + '">' + (song ? 'SONG MODE' : 'STOMP MODE') + '</span></span>' +
-      '<button type="button" class="mswap" data-act="footMode" aria-label="Swap to ' + (song ? 'Stomp' : 'Song') + ' mode">SWAP<span>C + D</span></button></div>' +
-      (song ? '<div class="mkeys">' + keys.map(function (k) {
-          var d = k[0] === 'D';
-          return '<div class="mkey" style="' + (d ? '' : 'background:' + col + ';color:#0E0E10') + '"><span class="l">' + k[0] + '</span><span class="w">' + k[1] + '</span></div>';
-        }).join('') + '</div><span class="small">Each press acts straight away, on the beat. The effects below switch from the phone only.</span>'
-        : (S.tapping ? '<span class="small" style="color:#5DCAA5;font-weight:700">TAP TEMPO: tap B on the beat. B is B again two seconds after your last tap.</span>'
-          : '<span class="small">Tap A, B, C for the effects below, D for the drone. Hold A for the next bank. Hold B: ' + ['Gloss', 'nothing yet', 'Speckle Hold while held'][S.bank] + '. Hold C: ' + ['tuner', 'vinyl brake', 'runaway'][S.bank] + '. A and B together: tap tempo.</span>')) + '</div>';
+    return '<div class="mstrip" style="border-color:' + col + '"><span class="mtx"><span class="mk">FOOTSWITCHES</span>' +
+      '<span class="mname" style="color:' + col + '">' + (S.tapping ? 'TAP TEMPO' : song ? 'SONG MODE' : 'STOMP MODE') + '</span></span>' +
+      '<button type="button" class="mq" data-act="guide" aria-label="What the footswitches do">?</button>' +
+      '<button type="button" class="mswap" data-act="footMode" aria-label="Swap to ' + (song ? 'Stomp' : 'Song') + ' mode">SWAP</button></div>' +
+      (S.tapping ? '<span class="small" style="color:#5DCAA5;font-weight:700;margin-top:-6px">Tap B on the beat. B is B again two seconds after your last tap.</span>' : '');
+  }
+  // the footswitch guide: every tap and hold for the bank you're on, as a sheet over Play
+  var HOLD_B = ['Gloss pad', 'Nothing yet', 'Speckle Hold, while held'], HOLD_C = ['Tuner', 'Vinyl brake', 'Runaway'];
+  function guideSheet() {
+    if (!S.guide) return;
+    var song = S.footMode === 1, b = S.bank, col = song ? '#4B57FF' : BANKS[b].col;
+    var taps = bankTiles(b).filter(function (t) { return !t.hold; }).map(function (t) { return t.name; }).concat(['Drone']);
+    var holds = ['Next bank', HOLD_B[b], HOLD_C[b], 'Slap'];
+    var row = function (k, i) {
+      return '<div class="grow"><span class="flip" style="width:30px;height:36px;font-size:20px">' + k + '</span><span>' + esc(taps[i]) + '</span>' +
+        '<span style="' + (i === 1 && b !== 1 ? 'color:#5DCAA5' : holds[i] === 'Nothing yet' ? 'color:#8A847A' : '') + '">' + esc(holds[i]) + '</span></div>';
+    };
+    var songKeys = [['A', 'LAST SONG'], ['B', 'NEXT PART'], ['C', 'NEXT SONG'], ['D', 'DRONE']];
+    sheetEl.hidden = false;
+    sheetEl.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><span style="display:flex;flex-direction:column">' +
+        '<span class="label">Your footswitches now</span><span style="font-size:22px;font-weight:700;letter-spacing:.06em;color:' + col + '">' +
+        (song ? 'SONG MODE' : 'STOMP MODE · ' + BANKS[b].name.toUpperCase()) + '</span></span>' +
+        '<button type="button" class="back" data-act="guideClose" style="min-height:44px;font-weight:700">Done</button></div>' +
+      '<div class="gtable"><div class="grow ghead"><span></span><span class="label">Tap</span><span class="label">Hold</span></div>' + ['A', 'B', 'C', 'D'].map(row).join('') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px"><span class="label">Together</span>' +
+        '<span style="font-size:16px"><b style="display:inline-block;width:56px">A + B</b>Tap tempo, then tap B on the beat. Hold for the next rig.</span>' +
+        '<span style="font-size:16px"><b style="display:inline-block;width:56px">C + D</b>Swap to ' + (song ? 'Stomp' : 'Song') + ' mode</span></div>' +
+      '<div class="gsong"><span style="font-size:13px;font-weight:700;letter-spacing:.12em;color:#8C94FF">IN SONG MODE</span><div class="gkeys">' +
+        songKeys.map(function (k) { return '<span' + (k[0] === 'D' ? ' style="background:#262626;color:#F2EDE4"' : '') + '>' + k[0] + '<br>' + k[1] + '</span>'; }).join('') + '</div>' +
+        '<span class="small">Each press acts straight away, on the beat. The effects switch from the phone only.</span></div>' +
+      '<span class="small">Pedal now: ' + esc(pedalInfo().name) + '. Changing bank never changes the sound.</span>';
+  }
+
+  // Visuals on Play: one line, tap for the Visuals page
+  function visualCard() {
+    if (!proj()) return '';
+    var w = nowShowing();
+    return '<button type="button" class="visline" data-go="visuals" aria-label="Open Visuals">' + flip(w.num) +
+      '<span class="vt"><span class="label" style="font-size:11px">Visuals</span><span class="vname">' + esc(w.name) + '</span></span>' + ICON.right + '</button>';
   }
 
   function playScreen() {
@@ -982,19 +1081,26 @@ var KS = (function () {
     var song = S.songs[head] || 'No songs yet', part = isPart(i) ? S.songs[i] : '';
     var layers = S.meter.drone || 0;
     var bt = K ? [] : bankTiles(S.bank);
-    var tiles = K ? bankTiles(3) : bt.filter(function (t) { return !t.hold; }).concat([{ k: 'D', name: 'Drone', st: layers ? 'HOLDING' : 'READY', mod: 'drone', drone: true }], bt.filter(function (t) { return t.hold; }));
+    var tiles = K ? bankTiles(3) : bt.filter(function (t) { return !t.hold; }).concat([{ k: 'D', name: 'Drone', st: layers ? 'HOLDING' + (layers > 1 ? ' ' + layers : '') : 'READY', mod: 'drone', drone: true }]);
+    var holdTiles = K ? [] : bt.filter(function (t) { return t.hold; });
     var bc = K ? '#F28C28' : BANKS[S.bank].col, offCol = K ? '#8A6A50' : '#8A847A', offBorder = K ? '#4A3426' : '#262626', pi = pedalInfo();
-    // tap a tile for its page; the small button in the corner switches it
+    // tap a tile to switch it; the arrow opens its page
     var stomps = tiles.map(function (t) {
       var lit = t.st !== 'OFF' && t.st !== 'READY';
       var hi = t.drone ? '#5DCAA5' : bc;
       var col = t.col || (lit ? hi : offCol), border = t.border || (lit ? hi : offBorder);
-      var tog = t.drone ? '<button type="button" class="tog' + (lit ? ' lit' : '') + '" data-stomp="D" aria-label="Hold or let go of the drone" style="' + (lit ? 'background:' + hi + ';border-color:' + hi : '') + '">' + (lit ? 'LET GO' : 'HOLD') + '</button>'
-        : '<button type="button" class="tog' + (on(t.id) ? ' lit' : '') + '" data-onoff="' + t.id + '" aria-label="' + esc(t.name) + ' on or off" style="' + (on(t.id) ? 'background:' + bc + ';border-color:' + bc : '') + '">' + (on(t.id) ? 'ON' : 'OFF') + '</button>';
-      return '<div class="stomp" role="button" tabindex="0" data-module="' + t.mod + '" style="border-color:' + border + '">' +
+      var sw = t.drone ? 'data-stomp="D" aria-label="Hold or let go of the drone"' : 'data-onoff="' + t.id + '" aria-label="' + esc(t.name) + ' on or off"';
+      return '<div class="stomp" style="border-color:' + border + '"><button type="button" class="sw" ' + sw + '>' +
         // in Song mode A to C change songs, so only D keeps its letter
-        '<span class="head">' + (!K && S.footMode === 1 && t.k !== 'D' ? '' : flip(t.k)) + '<span class="nm">' + t.name + '</span></span>' +
-        '<span class="st" style="color:' + col + '">' + t.st + '</span>' + tog + '</div>';
+        '<span class="head">' + (!K && S.footMode === 1 && t.k !== 'D' ? '' : flip(t.k)) + '<span class="nm">' + esc(t.name) + '</span></span>' +
+        '<span class="st" style="color:' + col + '">' + t.st + '</span></button>' +
+        '<button type="button" class="open" data-module="' + t.mod + '" aria-label="' + esc(t.name) + ' settings">' + ICON.right + '</button></div>';
+    }).join('');
+    var holds = holdTiles.map(function (t) {
+      var lit = on(t.id);
+      return '<div class="holdrow' + (lit ? ' lit' : '') + '"><button type="button" class="sw" data-onoff="' + t.id + '" aria-label="' + esc(t.name) + ' on or off">' +
+        '<span class="hk">HOLD ' + t.k + '</span><span class="hn">' + esc(t.name.replace(/^Hold · /, '')) + '</span><span class="hs">' + t.st + '</span></button>' +
+        '<button type="button" class="open" data-module="' + t.mod + '" aria-label="' + esc(t.name) + ' settings">' + ICON.right + '</button></div>';
     }).join('');
     var offline = S.link !== 'connected' ? '<div class="card"><span style="display:flex;align-items:center;gap:14px">' + hev('asleep', 64, 'Heavy for his Size, asleep') + '<span style="font-size:17px;font-weight:700">Looking for Keystone</span></span>' +
       '<span class="small">Switch Keystone on and join its Keystone Wi-Fi from this phone\'s Wi-Fi settings. Hev wakes up and this screen connects within a few seconds. No internet or mobile data needed.</span>' +
@@ -1004,27 +1110,30 @@ var KS = (function () {
       (window.KSDemo ? '<button type="button" class="wide go" data-act="demoOn">Try the demo instead</button><span class="small">Plays with a pretend Keystone in this phone: every screen works, nothing is sent anywhere.</span>' : '') +
       '<span class="small">Type Keystone\'s address, not the phone\'s. On Keystone\'s own Wi-Fi it\'s 10.42.0.1.</span></div>' : '';
     var note = Date.now() < S.noteUntil ? '<div class="note"><input id="noteText" maxlength="200" placeholder="Add a note to that Keep (optional)" aria-label="Note for the last Keep"><button type="button" data-act="note">Save</button></div>' : '';
-    return '<section class="screen">' +
+    // the glance row: output, tempo and the pedal, each opens big
+    var out = '<button type="button" class="card mini" data-module="output" aria-label="Output level, open Output"><span class="label">Output</span>' +
+      '<span class="mbar"><span id="outBar"></span></span><span class="mv" id="outDb">' + (S.meter.out != null ? Math.round(S.meter.out) + ' dB' : '--') + '</span></button>';
+    var tempo = K ? '' : '<div class="card mini mtempo"><button type="button" class="mtop" data-module="tempo" aria-label="Open Tempo"><span class="label">Tempo</span><span class="beat" id="beat"></span></button>' +
+      '<button type="button" class="tapbig" data-act="tapTempo" aria-label="Tap tempo"><span class="tbpm" id="tbpm">' + fmtBpm() + '</span><span class="small" style="font-size:12px">TAP</span></button></div>';
+    var pedal = '<div class="card mini pedal" id="pedal"><span class="label" id="pedalName">' + esc(pi.name) + '</span>' +
+      '<div class="bar" style="height:10px"><div id="pedalBar" style="height:10px;width:' + (pi.v * 100) + '%;background:' + (K ? 'linear-gradient(90deg,#F28C28,#8A3F0A)' : bc) + '"></div></div>' +
+      '<span class="mv" id="pedalPct" style="font-size:14px">' + esc(pi.text) + '</span></div>';
+    return '<section class="screen playscr">' +
       '<div class="top"><button type="button" class="brand rig" data-act="rig" aria-label="Switch to ' + rigNext().name + '">' + (K ? HEV_BADGE_K : HEV_BADGE) +
       '<span style="display:flex;flex-direction:column;align-items:flex-start;gap:3px"><span class="title">' + (K ? 'Kuddle' : 'Keystone') + '</span><span class="swap">TAP FOR ' + rigNext().name.toUpperCase() + '</span></span></button><span class="tops">' + recPill() + pill() + '</span></div>' +
       offline +
       '<div class="songbar"><button type="button" class="arrow" data-act="prev" aria-label="Previous song">' + ICON.left + '</button>' +
       '<button type="button" class="song" data-go="setlist" aria-label="Open the setlist">' + flip(n ? two(songNo(i)) : '--', 'blue') +
       '<span style="display:flex;flex-direction:column;min-width:0"><span class="name">' + esc(song) + (part ? '<span class="partname">, ' + esc(part) + '</span>' : '') + '</span><span class="pos">' + (K ? 'Preset ' : 'Song ') + songNo(i) + ' of ' + n +
-      (S.edited ? ', <span class="edited">edited</span>' : K ? '. Hold B for next.' : S.footMode === 1 ? '. C for next song.' : '. Song mode to move on.') + '</span></span></button>' +
+      (S.edited ? ', <span class="edited">edited</span>' : '') + '</span></span></button>' +
       '<button type="button" class="arrow" data-act="next" aria-label="Next song">' + ICON.right + '</button></div>' +
       saveBar() +
-      (K ? '' : modePanel()) +
-      (K ? '' : visualCard()) +
-      '<div class="card meter">' + meterSvg() + '<div class="label">Output</div></div>' +
+      (K ? '' : modeStrip()) +
       (K ? '' : S.footMode === 1 ? '<span class="label">Effects in this song (phone only)</span>' : bankBar()) +
-      '<div class="stomps' + (!K && S.footMode === 1 ? ' phoneonly' : '') + '">' + stomps + '</div>' + note +
-      (K ? '' : '<div class="card tempo"><span class="tlab">TEMPO</span><span class="tbpm" id="tbpm">' + fmtBpm() + '</span><span class="beat" id="beat"></span>' +
-        '<button type="button" class="tap" data-act="tapTempo">TAP</button></div>') +
-      '<div class="card pedal" id="pedal"><div class="label" style="display:flex;justify-content:space-between"><span id="pedalName">Pedal: ' + pi.name + '</span><span id="pedalPct">' + pi.text + '</span></div>' +
-      '<div class="bar"><div id="pedalBar" style="width:' + (pi.v * 100) + '%;background:' + (K ? 'linear-gradient(90deg,#F28C28,#8A3F0A)' : bc) + '"></div></div>' +
-      '<div class="zones">' + pi.zones.map(function (z) { return '<span>' + z + '</span>'; }).join('') + '</div>' +
-      '<span class="small">' + (K ? 'Hold A or B for the last or next preset. Hold C: tuner. Hold D: squeeze. Hold C and D: Keep.' : S.footMode === 1 ? 'The pedal keeps its job from Stomp mode. C and D together to go back.' : 'Hold A for the next bank. Changing bank never changes the sound.') + '</span></div>' +
+      '<div class="stomps' + (!K && S.footMode === 1 ? ' phoneonly' : '') + '">' + stomps + '</div>' + holds + note +
+      (K ? '<span class="small">Hold A or B for the last or next preset. Hold C: tuner. Hold D: squeeze. Hold C and D: Keep.</span>' : '') +
+      '<div class="minis" style="grid-template-columns:repeat(' + (K ? 2 : 3) + ',minmax(0,1fr))">' + out + tempo + pedal + '</div>' +
+      (K ? '' : visualCard()) +
       nav('play') + '</section>';
   }
 
@@ -1199,18 +1308,50 @@ var KS = (function () {
     if (rest.length) out[out.length - 1][1] = out[out.length - 1][1].concat(rest);
     return out;
   }
+  // Tone (0.6.23): the signal as a map. In, the full sound in order, the bottom end, Out.
+  // How you play the rig (footswitches, the pedal, lights, the watch) lives in Rig, Controls.
+  var SETUP_MODS = { tempo: 1, footswitches: 1, pedal: 1, bloom: 1, watch: 1, lights: 1, recorder: 1 };
+  var MOD_BANK = { drive: 0, bitrot: 0, gloss: 0, preamp: 0, filter: 1, wah: 1, dim: 1, grains: 2, delay: 2, reverb: 2 };
+  function chip(m) {
+    var st = moduleState(m).s, lit = st !== 'OFF' && st !== 'NO LIMIT' && st !== 'READY';
+    var b = MOD_BANK[m.id], dot = b != null ? BANKS[b].col : m.id === 'drone' ? '#5DCAA5' : '#8A847A';
+    return '<button type="button" class="chip' + (lit ? ' on' : '') + '" data-module="' + m.id + '"><span class="cn"><span class="cd" style="background:' + dot + '"></span>' + esc(m.title) + '</span>' +
+      '<span class="cs">' + esc(st) + '</span></button>';
+  }
+  function toneEnd(m, lab) {
+    if (!m) return '';
+    return '<button type="button" class="row toneend" data-module="' + m.id + '"><span class="label" style="width:44px">' + lab + '</span><span class="te"><span class="t">' + esc(m.title) + '</span><span class="s">' + esc(summary(m)) + '</span></span>' + ICON.chev + '</button>';
+  }
   function toneScreen() {
-    var html = routedModules().map(function (pg) {
-      return '<section class="group"><h2 class="label">' + esc(pg[0]) + '</h2>' + pg[1].map(function (m) {
-        var st = moduleState(m).s, sw = onp(m.id);
-        var col = st === 'OFF' || st === 'NO LIMIT' ? '#8A847A' : '#5DCAA5';
-        var right = sw ? '<button type="button" class="pill' + (on(sw) ? ' lit' : '') + '" data-onoff="' + sw + '" aria-label="' + esc(m.title) + ' on or off">' + (on(sw) ? 'ON' : 'OFF') + '</button>'
-                       : '<span style="color:' + col + '">' + st + '</span>';
-        return '<div class="row routed"><button type="button" class="main" data-module="' + m.id + '"><span><span class="t">' + esc(m.title) + '</span><span class="s">' + esc(summary(m)) + '</span></span>' + ICON.chev + '</button>' + right + '</div>';
-      }).join('') + '</section>';
-    }).join('');
-    return '<section class="screen" style="gap:14px"><div class="top"><span class="title">Tone</span><span class="small">Song: ' + esc(S.songs[S.current] || '') + (S.edited ? ' <span class="edited">edited</span>' : '') + '</span></div>' +
-      html + nav('tone') + '</section>';
+    var groups = routedModules();
+    var top = '<div class="top"><span style="display:flex;flex-direction:column;min-width:0"><span class="title">Tone</span><span class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+      esc(labelOf(S.current) || '') + (S.edited ? ' · <span class="edited">edited</span>' : '') + '</span></span>' +
+      '<span style="display:flex;gap:6px">' + (S.edited ? '<button type="button" class="tbtn" data-act="saveUndo">REVERT</button>' : '') +
+      '<button type="button" class="tbtn' + (S.edited ? ' lit' : '') + '" data-act="saveOpen">SAVE</button></span></div>';
+    if (kud()) {   // Kuddle keeps its short list
+      return '<section class="screen" style="gap:14px">' + top + groups.map(function (pg) {
+        return '<section class="group"><h2 class="label">' + esc(pg[0]) + '</h2>' + pg[1].map(function (m) {
+          var st = moduleState(m).s, sw = onp(m.id);
+          var right = sw ? '<button type="button" class="pill' + (on(sw) ? ' lit' : '') + '" data-onoff="' + sw + '" aria-label="' + esc(m.title) + ' on or off">' + (on(sw) ? 'ON' : 'OFF') + '</button>'
+                         : '<span style="color:' + (st === 'OFF' ? '#8A847A' : '#5DCAA5') + '">' + st + '</span>';
+          return '<div class="row routed"><button type="button" class="main" data-module="' + m.id + '"><span><span class="t">' + esc(m.title) + '</span><span class="s">' + esc(summary(m)) + '</span></span>' + ICON.chev + '</button>' + right + '</div>';
+        }).join('') + '</section>';
+      }).join('') + nav('tone') + '</section>';
+    }
+    var by = {}; groups.forEach(function (g) { by[g[0]] = g[1]; });
+    var mod = function (id) { for (var k = 0; k < S.modules.length; k++) if (S.modules[k].id === id) return S.modules[k]; return null; };
+    var full = by['Full sound'] || [], dry = by['Bottom end dry'] || [], wet = by['Bottom end wet'] || [];
+    var other = (by.Control || []).filter(function (m) { return !SETUP_MODS[m.id] && m.id !== 'output'; });
+    return '<section class="screen" style="gap:10px">' + top +
+      toneEnd(mod('split'), 'In') +
+      '<section class="card" style="padding:12px;gap:8px"><span class="label">Full sound, in order</span><div class="chips">' + full.map(chip).join('') + '</div></section>' +
+      '<section class="card" style="padding:12px;gap:8px"><span class="label">Bottom end</span><div class="chips bottom">' +
+        '<span class="small">Dry</span>' + dry.map(chip).join('') + (dry.length < 2 ? '<span></span>' : '') +
+        '<span class="small">Wet</span>' + wet.map(chip).join('') + (wet.length < 2 ? '<span></span>' : '') + '</div></section>' +
+      (other.length ? '<section class="card" style="padding:12px;gap:8px"><span class="label">Also</span><div class="chips">' + other.map(chip).join('') + '</div></section>' : '') +
+      toneEnd(mod('output'), 'Out') +
+      '<span class="small" style="color:#8A847A">The dots show each effect\'s bank. Tap one to change it. Footswitch jobs, the pedal, lights and the watch live in Rig, Controls. Tempo is on Play.</span>' +
+      nav('tone') + '</section>';
   }
 
   // ---- generic module page, laid out like the canvas's Drive and Grains pages
@@ -1324,37 +1465,65 @@ var KS = (function () {
     if (id === 'dim.path') return 'Bottom end widens your low band. Full sound puts it on the drive and effects path instead.';
     return '';
   }
+  // An effect page (0.6.23): the first few controls stay open, everything after folds away
+  // under its heading, showing how many settings it holds. Tap a heading to open it.
+  var KEY_CONTROLS = 5;
+  function paramBody(ps, sec) {
+    var body = '';
+    var flips = ps.filter(function (p) { return p.kind === 'flip'; });
+    ps.forEach(function (p) {
+      if (p.kind === 'choice') {
+        var cols = p.choices.length > 6 ? 3 : Math.min(4, p.choices.length), cur = Math.round(val(p.id));
+        var showLabel = ps.length > 1 && p.label !== sec;
+        if (p.choices.length > 6 && !(S.fold && S.fold[p.id])) {
+          body += '<button type="button" class="pickrow" data-fold="' + p.id + '">' + flip(String(p.choices[cur] || '').toUpperCase()) +
+            '<span class="pk"><span class="small" style="font-size:12px">' + esc(p.label) + ', ' + (cur + 1) + ' of ' + p.choices.length + '</span>' +
+            (describe(p.id) ? '<span class="small" style="font-size:13px">' + esc(describe(p.id)) + '</span>' : '') + '</span><span class="pc">CHANGE</span></button>';
+          return;
+        }
+        body += (showLabel ? '<div class="small">' + esc(p.label) + '</div>' : '') +
+          '<div class="seg" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + p.choices.map(function (c, i) {
+            return '<button type="button" class="' + (i === cur ? 'on' : '') + '" data-set="' + p.id + '" data-v="' + i + '">' + esc(c) + '</button>';
+          }).join('') + '</div>' + (describe(p.id) ? '<div class="small">' + esc(describe(p.id)) + '</div>' : '');
+      } else if (p.kind === 'toggle') {
+        body += '<label class="switch" style="background:#262626">' + esc(p.label) + '<input type="checkbox" data-toggle="' + p.id + '"' + (on(p.id) ? ' checked' : '') + '></label>';
+      } else if (p.kind === 'slider') {
+        var ends = p.choices.length === 2 ? p.choices : ['', ''];
+        body += '<label class="slider"><span class="ends"><span>' + esc(ends[0] || p.label) + '</span><span>' + esc(fmt(p.id)) + '</span><span>' + esc(ends[1]) + '</span></span>' +
+          '<input type="range" min="0" max="1000" value="' + Math.round(toPos(p, val(p.id)) * 1000) + '" data-range="' + p.id + '" aria-label="' + esc(p.label) + '"></label>';
+      }
+    });
+    if (flips.length) body += '<div class="flips">' + flips.map(function (p) {
+      return '<button type="button" class="fbtn' + (S.sel === p.id ? ' sel' : '') + '" data-flip="' + p.id + '">' + flip(fmt(p.id)) + '<span class="lb">' + esc(p.label) + '</span></button>';
+    }).join('') + '</div>';
+    return body;
+  }
+  function foldCard(key, title, sub, count, inner) {
+    var open = !!(S.fold && S.fold[key]);
+    return '<section class="card fold"><button type="button" class="foldh" data-fold="' + esc(key) + '" aria-expanded="' + open + '">' +
+      '<span class="kat"><span class="kan">' + esc(title) + '</span>' + (sub ? '<span class="small" style="font-size:13px">' + esc(sub) + '</span>' : '') + '</span>' +
+      (count ? '<span class="fc">' + count + '</span>' : '') + '<span class="kchev">' + (open ? '⌃' : '⌄') + '</span></button>' +
+      (open ? '<div class="foldb">' + inner + '</div>' : '') + '</section>';
+  }
   function renderParams(list) {
-    var sections = [], by = {};
+    var sections = [], by = {}, shown = 0;
     list.forEach(function (p) {
       if (p.section === '') return;   // the On toggle sits in the header
       if (!by[p.section]) { by[p.section] = []; sections.push(p.section); }
       by[p.section].push(p);
     });
     return sections.map(function (sec) {
-      var ps = by[sec], body = '';
-      var flips = ps.filter(function (p) { return p.kind === 'flip'; });
-      ps.forEach(function (p) {
-        if (p.kind === 'choice') {
-          var cols = p.choices.length > 6 ? 3 : Math.min(4, p.choices.length), cur = Math.round(val(p.id));
-          var showLabel = ps.length > 1 && p.label !== sec;
-          body += (showLabel ? '<div class="small">' + esc(p.label) + '</div>' : '') +
-            '<div class="seg" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + p.choices.map(function (c, i) {
-              return '<button type="button" class="' + (i === cur ? 'on' : '') + '" data-set="' + p.id + '" data-v="' + i + '">' + esc(c) + '</button>';
-            }).join('') + '</div>' + (describe(p.id) ? '<div class="small">' + esc(describe(p.id)) + '</div>' : '');
-        } else if (p.kind === 'toggle') {
-          body += '<label class="switch" style="background:#262626">' + esc(p.label) + '<input type="checkbox" data-toggle="' + p.id + '"' + (on(p.id) ? ' checked' : '') + '></label>';
-        } else if (p.kind === 'slider') {
-          var ends = p.choices.length === 2 ? p.choices : ['', ''];
-          body += '<label class="slider"><span class="ends"><span>' + esc(ends[0] || p.label) + '</span><span>' + esc(fmt(p.id)) + '</span><span>' + esc(ends[1]) + '</span></span>' +
-            '<input type="range" min="0" max="1000" value="' + Math.round(toPos(p, val(p.id)) * 1000) + '" data-range="' + p.id + '" aria-label="' + esc(p.label) + '"></label>';
-        }
-      });
-      if (flips.length) body += '<div class="flips">' + flips.map(function (p) {
-        return '<button type="button" class="fbtn' + (S.sel === p.id ? ' sel' : '') + '" data-flip="' + p.id + '">' + flip(fmt(p.id)) + '<span class="lb">' + esc(p.label) + '</span></button>';
-      }).join('') + '</div>';
+      var ps = by[sec], keep = ps.slice(0, Math.max(0, KEY_CONTROLS - shown)), rest = ps.slice(keep.length);
+      if (rest.length < 2) { keep = ps; rest = []; }   // one setting isn't worth a fold
+      shown += keep.length;
       var title = sec === 'Character' && S.params['reverb.type'] ? fmt('reverb.type') : sec;
-      return '<section class="card"><h2 class="label">' + esc(title) + '</h2>' + body + '</section>';
+      var out = keep.length ? '<section class="card"><h2 class="label">' + esc(title) + '</h2>' + paramBody(keep, sec) + '</section>' : '';
+      if (rest.length) {
+        var names = rest.map(function (p) { return p.label; });
+        var sub = names.slice(0, 5).join(', ') + (names.length > 5 ? ', and more' : '');
+        out += foldCard(S.module + '|' + sec, keep.length ? 'More ' + title.toLowerCase() : title, sub.charAt(0).toUpperCase() + sub.slice(1), rest.length, paramBody(rest, sec));
+      }
+      return out;
     }).join('');
   }
 
@@ -1416,7 +1585,7 @@ var KS = (function () {
         '<span class="small">Tap D to hold the note you are playing. Tap D again and it trails off over the Trail off time.</span></section>';
     }
     if (mod === 'delay') {
-      pre = '<section class="card"><h2 class="label">Tap tempo</h2><button type="button" class="wide" data-act="tap">Tap</button></section>';
+      extra = '<button type="button" class="wide tapwide" data-act="tap">TAP TEMPO</button>';
     }
     if (mod === 'footswitches' && kud()) {
       list = [];
@@ -1452,8 +1621,15 @@ var KS = (function () {
         '<span class="small">Version ' + esc(S.schema.version) + '</span></section>';
     }
     var body = list ? renderParams(list) : '';
-    extra += defaultsCard(mod, m.title);
-    return '<section class="screen" style="gap:14px">' + header(m.title, { id: 'tone', label: 'Tone' }, right) + pre + body + extra + nav('tone') + '</section>';
+    var dc = defaultsCard(mod, m.title);
+    if (dc) { if (S.defAck && S.defAck.module === mod) { S.fold = S.fold || {}; S.fold[mod + '|default'] = true; }
+      extra += foldCard(mod + '|default', 'Your default', 'What new songs start with, and Reset', 0, dc.replace(/^<section class="card" style="gap:10px"><h2 class="label">[^<]*<\/h2>/, '').replace(/<\/section>$/, '')); }
+    var from = moduleBack();
+    return '<section class="screen" style="gap:14px">' + header(m.title, from, right) + pre + body + extra + nav(from.id === 'rigsub' ? 'health' : from.id) + '</section>';
+  }
+  function moduleBack() {
+    var f = S.moduleFrom;
+    return f === 'rigsub' ? { id: 'rigsub', label: RIG_TILES[S.rigPage] || 'Rig' } : f === 'play' ? { id: 'play', label: 'Play' } : { id: 'tone', label: 'Tone' };
   }
 
   function setlistScreen() {
@@ -1678,7 +1854,7 @@ var KS = (function () {
   var app = document.getElementById('app');
   var lastScreenKey = '';
   function render(soft) {
-    if (!S.schema && S.screen !== 'play' && S.screen !== 'health' && S.screen !== 'pairWatch') S.screen = 'play';
+    if (!S.schema && S.screen !== 'play' && S.screen !== 'health' && S.screen !== 'rigsub' && S.screen !== 'pairWatch') S.screen = 'play';
     var active = document.activeElement;
     if (soft && active && active.tagName === 'INPUT' && active.type === 'text') return;   // don't wipe typing
     if (soft && S.dragging) return;
@@ -1689,6 +1865,7 @@ var KS = (function () {
       case 'module': html = kalOn() ? kalToneScreen() : S.schema ? moduleScreen() : playScreen(); break;
       case 'setlist': html = setlistScreen(); break;
       case 'health': html = healthScreen(); break;
+      case 'rigsub': html = rigSubScreen(); break;
       case 'visuals': html = visualsScreen(); break;
       case 'pairWatch': html = pairWatchScreen(); break;
       case 'recorder': html = recorderScreen(); break;
@@ -1705,6 +1882,7 @@ var KS = (function () {
     lastScreenKey = key;
     if (S.sel) sheet();
     else if (S.save) saveSheet();
+    else if (S.guide) guideSheet();
     strip();
   }
 
@@ -1715,14 +1893,15 @@ var KS = (function () {
     if (S.screen === 'play') {
       var target = m.out != null ? m.out : -60;
       needleDb = target > needleDb ? target : needleDb + (target - needleDb) * 0.25;   // fast up, gentle fall
-      var p = needle(dbAngle(needleDb)), n = document.getElementById('needle');
-      if (n) { n.setAttribute('x2', p.x.toFixed(1)); n.setAttribute('y2', p.y.toFixed(1)); }
+      var ob = document.getElementById('outBar'), od = document.getElementById('outDb');
+      if (ob) { ob.style.width = Math.max(0, Math.min(100, (needleDb + 40) / 43 * 100)) + '%'; ob.style.background = needleDb > -3 ? 'var(--orange)' : 'var(--green)'; }
+      if (od) { var dt = m.out != null ? Math.round(needleDb) + ' dB' : '--'; if (od.textContent !== dt) od.textContent = dt; }
       if (S.pedalDrag == null) {
         var bar = document.getElementById('pedalBar'), pct = document.getElementById('pedalPct');
         var pi = pedalInfo(), pn = document.getElementById('pedalName');
         if (bar) bar.style.width = (pi.v * 100) + '%';
         if (pct) pct.textContent = pi.text;
-        if (pn && pn.textContent !== 'Pedal: ' + pi.name) queueRender(true);
+        if (pn && pn.textContent !== pi.name) queueRender(true);
       }
       var droneTile = document.querySelector('[data-stomp="D"] .st');
       var want = m.drone ? 'HOLDING' + (m.drone > 1 ? ' ' + m.drone : '') : 'READY';
@@ -1829,7 +2008,7 @@ var KS = (function () {
     if (screen === 'listen' && S.take && !S.pack) send({ t: 'listenList', take: S.take });
     if (S.screen === 'listen' && screen !== 'listen') stopListening();
     if (screen === 'health') updateCheck(false);
-    S.screen = screen; S.sel = null; S.save = null; sheetEl.hidden = true; S.openRow = -1; S.renameRow = -1; S.confirmDel = -1; S.showCaptures = false; S.showSpaces = false;
+    S.screen = screen; S.sel = null; S.save = null; S.guide = false; sheetEl.hidden = true; S.openRow = -1; S.renameRow = -1; S.confirmDel = -1; S.showCaptures = false; S.showSpaces = false;
     render();
   }
 
@@ -1838,6 +2017,8 @@ var KS = (function () {
     if (!t) return;
     var d = t.dataset;
     if (d.go) return go(d.go);
+    if (d.rig) { S.rigPage = d.rig; return go('rigsub'); }
+    if (d.fold) { S.fold = S.fold || {}; S.fold[d.fold] = !S.fold[d.fold]; return render(true); }
     if (d.stomp) {
       // show the change at once; Keystone's answer confirms it
       if (send({ t: 'stomp', k: d.stomp })) {
@@ -1858,8 +2039,8 @@ var KS = (function () {
     if (d.use) { if (S.pack) send({ t: 'listenUse', take: S.take, from: d.use, onto: S.pack.played }); return; }
     if (d.bank) { if (send({ t: 'bank', i: +d.bank })) { S.bank = +d.bank; render(true); } return; }
     if (d.onoff) { setParam(d.onoff, on(d.onoff) ? 0 : 1); return render(true); }
-    if (d.module) { S.module = d.module; return go('module'); }
-    if (d.set) { setParam(d.set, +d.v); return render(true); }
+    if (d.module) { S.moduleFrom = S.screen === 'module' ? S.moduleFrom : S.screen; S.module = d.module; return go('module'); }
+    if (d.set) { setParam(d.set, +d.v); if (S.fold && S.fold[d.set]) S.fold[d.set] = false; return render(true); }
     if (d.toggle) { setParam(d.toggle, t.checked ? 1 : 0); return render(true); }
     if (d.flip) { S.sel = S.sel === d.flip ? null : d.flip; render(true); if (!S.sel) sheetEl.hidden = true; return; }
     if (d.step) return step(+d.step);
@@ -1877,7 +2058,9 @@ var KS = (function () {
     if (d.kaltoggle != null) { kalSet(+d.kaltoggle, t.checked ? 1 : 0); return render(true); }
     var i2 = d.i != null ? +d.i : -1;
     switch (d.act) {
-      case 'saveOpen': S.sel = null; S.save = { step: 'menu' }; saveSheet(); break;
+      case 'saveOpen': S.sel = null; S.guide = false; S.save = { step: 'menu' }; saveSheet(); break;
+      case 'guide': S.sel = null; S.save = null; S.guide = !S.guide; if (S.guide) guideSheet(); else sheetEl.hidden = true; break;
+      case 'guideClose': S.guide = false; sheetEl.hidden = true; break;
       case 'saveClose': saveClose(); break;
       case 'saveBack': S.save = { step: S.save && S.save.step === 'confirm' ? 'pick' : 'menu' }; saveSheet(); break;
       case 'savePick': S.save = { step: 'pick' }; saveSheet(); break;
@@ -2143,10 +2326,12 @@ var KS = (function () {
   function back() {
     if (S.sel) { S.sel = null; sheetEl.hidden = true; render(true); return true; }
     if (S.save) { saveClose(); return true; }
-    if (S.screen === 'module') { go('tone'); return true; }
+    if (S.guide) { S.guide = false; sheetEl.hidden = true; return true; }
+    if (S.screen === 'module') { go(moduleBack().id); return true; }
+    if (S.screen === 'rigsub' || S.screen === 'pairWatch') { go('health'); return true; }
     if (S.screen === 'listen') { go('take'); return true; }
     if (S.screen === 'take') { go('recorder'); return true; }
-    if (S.screen === 'recorder') { go('play'); return true; }
+    if (S.screen === 'recorder') { go('health'); return true; }
     if (S.screen !== 'play') { go('play'); return true; }
     return false;
   }
