@@ -5,6 +5,7 @@
 #include "PedalRack.h"
 #include "keystone/Pedals.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -72,6 +73,77 @@ int main (int argc, char** argv)
         if (peak < 1.0e-4f) std::printf ("note %s: silent with its saved settings (bypassed, or waiting for a footswitch)\n", id.c_str());
         if (peak > 0.9f) { std::printf ("FAIL %s: got past the safety limiter\n", id.c_str()); ok = false; }
     }
+    // Divebomb shifts the note (0.6.21): Kevin heard no shift at all in Kaleidoscope. Played the
+    // way Keystone plays it: the expression pedal arrives as CC 11 on the pedal's channel, and
+    // footswitch B (the momentary whammy) as CC 21. A steady 110 Hz note goes in; the pitch out
+    // is measured by autocorrelation.
+    if (std::find (ids.begin(), ids.end(), std::string ("divebomb")) != ids.end())
+    {
+        std::string e;
+        rack.load ("divebomb", e);
+        for (int k = 0; k < 100 && ! rack.running(); ++k) { rack.process (in.data(), out.data(), n, false); MessageManager::getInstance()->runDispatchLoopUntil (10); }
+        const auto params = JSON::parse (String (rack.paramsJson()));
+        String shown;
+        for (auto& p : *params.getArray())
+        {
+            const auto nm = p["name"].toString();
+            if (nm == "Section" || nm == "Model" || nm == "Setting" || nm == "Treadle" || nm == "Bypass" || nm == "Input" || nm == "Low Anchor" || nm == "Level")
+                shown << nm << "=" << p["text"].toString() << " ";
+        }
+        std::printf ("Divebomb loaded: %s\n", shown.toRawUTF8());
+        double ph = 0;
+        auto play = [&] (double secs, std::vector<float>* keep)
+        {
+            const int blocks = (int) (secs * 48000 / n);
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (int i = 0; i < n; ++i) { ph += 2 * MathConstants<double>::pi * 110.0 / 48000.0; in[(size_t) i] = (float) (0.3 * std::sin (ph)); }
+                std::fill (out.begin(), out.end(), 0.0f);
+                rack.process (in.data(), out.data(), n, false);
+                if (keep) keep->insert (keep->end(), out.begin(), out.end());
+                if (b % 16 == 0) MessageManager::getInstance()->runDispatchLoopUntil (1);
+            }
+        };
+        auto pitchOf = [] (const std::vector<float>& x)
+        {
+            // the lag with the strongest match between 40 and 700 Hz, then the shortest lag nearly as strong
+            const int N = 8192, s0 = (int) x.size() - N - 1300;
+            if (s0 < 0) return 0.0;
+            std::vector<double> r (1201, 0.0);
+            double best = 0;
+            for (int lag = 68; lag <= 1200; ++lag)
+            {
+                double acc = 0;
+                for (int i = 0; i < N; ++i) acc += (double) x[(size_t) (s0 + i)] * x[(size_t) (s0 + i + lag)];
+                r[(size_t) lag] = acc; best = std::max (best, acc);
+            }
+            if (best <= 0) return 0.0;
+            for (int lag = 69; lag < 1200; ++lag)
+                if (r[(size_t) lag] > 0.9 * best && r[(size_t) lag] >= r[(size_t) lag - 1] && r[(size_t) lag] >= r[(size_t) lag + 1]) return 48000.0 / lag;
+            return 0.0;
+        };
+        auto rms = [] (const std::vector<float>& x) { double s = 0; for (float v : x) s += (double) v * v; return std::sqrt (s / std::max<size_t> (1, x.size())); };
+        std::vector<float> heel, toe, held;
+        rack.pushMidi (MidiMessage::controllerEvent (16, 11, 0));
+        play (1.0, nullptr); play (0.5, &heel);
+        rack.pushMidi (MidiMessage::controllerEvent (16, 11, 127));
+        play (1.0, nullptr); play (0.5, &toe);
+        rack.pushMidi (MidiMessage::controllerEvent (16, 11, 0));
+        play (1.0, nullptr);
+        rack.pushMidi (MidiMessage::controllerEvent (16, 21, 127));
+        play (1.0, nullptr); play (0.5, &held);
+        rack.pushMidi (MidiMessage::controllerEvent (16, 21, 0));
+        play (0.5, nullptr);
+        const double fHeel = pitchOf (heel), fToe = pitchOf (toe), fHeld = pitchOf (held);
+        std::printf ("Divebomb with 110 Hz in: heel %.1f Hz (rms %.3f), toe %.1f Hz (rms %.3f), B held %.1f Hz (rms %.3f)\n",
+                     fHeel, rms (heel), fToe, rms (toe), fHeld, rms (held));
+        report << "\nDivebomb with a 110 Hz note: heel " << String (fHeel, 1) << " Hz, toe " << String (fToe, 1)
+               << " Hz, footswitch B held " << String (fHeld, 1) << " Hz. Loaded as: " << shown << "\n";
+        const bool toeMoved = std::abs (fToe - 110.0) > 10.0, heldMoved = std::abs (fHeld - 110.0) > 10.0;
+        if (! toeMoved) { std::printf ("FAIL divebomb: the expression pedal at toe doesn't shift the note\n"); ok = false; }
+        if (! heldMoved) { std::printf ("FAIL divebomb: holding B doesn't shift the note\n"); ok = false; }
+    }
+
     std::string err;
     rack.load ("", err);
     for (int k = 0; k < 150; ++k) { rack.process (in.data(), out.data(), n, false); MessageManager::getInstance()->runDispatchLoopUntil (10); }
