@@ -20,6 +20,7 @@
 #include <juce_core/juce_core.h>
 #include "keystone/Visuals.h"
 
+#include <atomic>
 #include <deque>
 #include <map>
 #include <functional>
@@ -47,6 +48,9 @@ public:
     std::function<void (bool)> listening;     // tell the engine to work out the note while we react
 
     static bool isVideo (const juce::File& f);
+    // Konsole (0.7.0) is never used with the projector: while it's up the player stops
+    // altogether, so the GPU and its CPU go to the guitar rig. Any thread.
+    void setResting (bool on) { resting.store (on); }
 
 private:
     void run() override;
@@ -67,6 +71,7 @@ private:
     void takeLine (const juce::String& line);
 
     const juce::File folder, cards, settingsFile;
+    std::atomic<bool> resting { false };
     std::mutex queueLock;
     std::deque<std::function<void()>> jobs;
 

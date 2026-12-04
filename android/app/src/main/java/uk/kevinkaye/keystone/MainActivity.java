@@ -245,6 +245,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
 
+        // Konsole (0.7.0) is played on its side: "sensor" while it's up, "portrait" otherwise
+        @JavascriptInterface
+        public void setOrientation(String mode) {
+            final int o = "sensor".equals(mode) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                                                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            ui.post(() -> setRequestedOrientation(o));
+        }
+
         // the room track for rehearsal takes
         @JavascriptInterface
         public boolean micAllowed() { return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }

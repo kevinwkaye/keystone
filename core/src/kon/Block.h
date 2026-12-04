@@ -1,10 +1,10 @@
 #pragma once
-// Kosmos blocks: what every effect in the grid is, and what it promises.
+// Konsole blocks: what every effect in the grid is, and what it promises.
 //
 // A block describes itself once (BlockDef: its controls, ranges, tapers, which tiles are
 // the main ones, what it's modelled on and what it costs), and the rest follows: the phone
 // builds its page from the description, presets save it, scenes glide it, movement moves
-// it, and the bench tests it. The framework around each block (Slot, in Kosmos.cpp) gives
+// it, and the bench tests it. The framework around each block (Slot, in Konsole.cpp) gives
 // it smoothing, click-free switching, tails, glides and CPU accounting for free, so a block
 // is only its own sound.
 #include <cstdint>
@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace ks::kos
+namespace ks::kon
 {
 enum class PKind : uint8_t { Flip = 0, Choice = 1, Toggle = 2 };
 
@@ -100,4 +100,4 @@ public:
 const std::vector<const BlockDef*>& catalogue();
 const BlockDef* findDef (const std::string& type);
 std::unique_ptr<Block> makeBlock (const std::string& type);
-} // namespace ks::kos
+} // namespace ks::kon

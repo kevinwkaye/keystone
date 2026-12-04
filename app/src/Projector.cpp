@@ -409,7 +409,7 @@ void Projector::run()
                 if (log) log ("Projector: the video player stopped, starting it again");
                 quit();
             }
-            const bool wanted = set == "auto" && hasScreen && player;
+            const bool wanted = set == "auto" && hasScreen && player && ! resting.load();
             if (! player)
             {
                 // the package carries it in pi/player: ask the Pi's helper once, a little after

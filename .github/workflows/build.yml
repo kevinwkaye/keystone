@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  VERSION: "0.6.29"
+  VERSION: "0.7.0"
 
 jobs:
   # Make sure the release exists so every job can add its files to it.
@@ -126,6 +126,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item bench.md bench-windows.md
 
+      - name: Konsole tests (every block, the grid, the controller, a NAM capture)
+        shell: pwsh
+        run: |
+          $model = Get-ChildItem -Recurse build\_deps -Filter wavenet_a1_standard.nam | Select-Object -First 1
+          build\Release\konsole_tests.exe $model.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item bench-konsole.md bench-konsole-windows.md
+
       - name: Link test (start Keystone, connect like the phone)
         run: python tools/linktest.py build\app\Keystone_artefacts\Release\Keystone.exe
 
@@ -170,7 +178,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release upload "v$env:VERSION" "dist\Keystone-$env:VERSION-Setup.exe" bench-windows.md bench-pedals-windows.md --clobber -R $env:GITHUB_REPOSITORY
+          gh release upload "v$env:VERSION" "dist\Keystone-$env:VERSION-Setup.exe" bench-windows.md bench-pedals-windows.md bench-konsole-windows.md --clobber -R $env:GITHUB_REPOSITORY
 
   linux-arm64:
     needs: [prepare, pedals]
@@ -198,6 +206,12 @@ jobs:
           git diff --exit-code android/app/src/main/assets/defaults.js || { echo "::error::defaults.js is out of date: run keystone_tests --defaults"; exit 1; }
           # Speckle in Keystone must null against the Speckle plugin as Kaleidoscope plays it
           ./build/speckle_null
+
+      - name: Konsole tests and block costs (ARM64, like the Pi)
+        run: |
+          model=$(find build/_deps -name wavenet_a1_standard.nam | head -1)
+          ./build/konsole_tests "$model"
+          cp bench-konsole.md bench-konsole-linux-arm64.md
 
       # the Pi runs Keystone with no screen: check it starts that way (no display, no sound card)
       - name: Starts with no screen (like the Pi)
@@ -253,7 +267,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # the package itself goes up from pi-image, with the projector's video player added
-        run: gh release upload "v$VERSION" bench-linux-arm64.md bench-pedals-linux-arm64.md soak-linux-arm64.md --clobber -R "$GITHUB_REPOSITORY"
+        run: gh release upload "v$VERSION" bench-linux-arm64.md bench-pedals-linux-arm64.md bench-konsole-linux-arm64.md soak-linux-arm64.md --clobber -R "$GITHUB_REPOSITORY"
 
   # The ready-made Pi image: Raspberry Pi OS Lite with Keystone already in it
   pi-image:
@@ -351,6 +365,9 @@ jobs:
             echo
             echo "## Kaleidoscope pedals, ARM64 (like the Pi)"
             sed 1,2d bench-pedals-linux-arm64.md
+            echo
+            echo "## Konsole blocks, ARM64 (like the Pi)"
+            sed 1,2d bench-konsole-linux-arm64.md
             echo
             echo "Built from ${GITHUB_SHA::7}."
           } > notes.md

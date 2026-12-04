@@ -13,6 +13,7 @@
 #include "KuddleEngine.h"
 #include "Recorder.h"
 #include "Looper.h"
+#include "kon/Konsole.h"
 
 #include <chrono>
 #include <filesystem>
@@ -209,6 +210,11 @@ struct Engine::Impl
         }
     }
     bool kuddleRunning = false;
+    // Konsole (0.7.0): the guitar rig, running only while it's heard
+    kon::Konsole konsole;
+    Smoothed konMix;
+    bool konRunning = false;
+    std::vector<float> konOut;
     std::atomic<float> kudGr { 0 };
 
     // tails ring over a part change: a short window in which delay and reverb switched
@@ -282,6 +288,10 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     d.rigMix.setTime (0.05f, s); d.rigMix.reset (rigNow.load() == 1 ? 1.0f : 0.0f);
     d.ksIn.setTime (0.05f, s); d.ksIn.reset (rigNow.load() == 0 ? 1.0f : 0.0f);
     d.kuddleRunning = false;
+    d.konsole.prepare (sampleRate, d.maxBlock);
+    d.konMix.setTime (0.05f, s); d.konMix.reset (rigNow.load() == 3 ? 1.0f : 0.0f);
+    d.konRunning = false;
+    d.konOut.assign ((size_t) d.maxBlock, 0.0f);
     d.ksQuiet = 0;
     d.dim.prepare (s);
     d.grains.prepare (s);
@@ -365,7 +375,8 @@ int Engine::pedalTarget() const
     }
 }
 
-void Engine::setRig (int r) { rigNow.store (r == 1 || r == 2 ? r : 0); }
+void Engine::setRig (int r) { rigNow.store (r >= 1 && r <= 3 ? r : 0); }
+kon::Konsole& Engine::konsole() { return impl->konsole; }
 
 bool Engine::tunerMuting() const { return impl->tunerOn.load() && getParam (P::TunerMute) > 0.5f; }
 void Engine::setMelt (float pos) { meltPos.store (clampf (pos, 0.0f, 1.0f)); }
@@ -375,6 +386,7 @@ void Engine::setPedal (float pos)
     pos = clampf (pos, 0.0f, 1.0f);
     if (rigNow.load() == 1) { meltPos.store (pos); lastPedal.store (pos); return; }   // Kuddle: the Melt sweep
     if (rigNow.load() == 2) return;   // Kaleidoscope: the pedal belongs to the loaded plugin
+    if (rigNow.load() == 3) { impl->konsole.setExpr (pos); lastPedal.store (pos); return; }   // Konsole: blend, wah, whammy or a control
     if (morphing()) { morphPos.store (pos); lastPedal.store (pos); return; }   // Morph: the controller blends
     const int t = pedalTarget();
     auto& j = job[(size_t) t];
@@ -1039,6 +1051,18 @@ void Engine::process (const float* in, float* out, int numSamples)
             }
         }
         else d.kuddleRunning = false;
+
+        // ---- Konsole (0.7.0): runs while it's heard, crossfaded like Kuddle ----
+        const bool konWanted = rigNow.load() == 3;
+        d.konMix.set (konWanted ? 1.0f : 0.0f);
+        if (konWanted || d.konMix.current() > 1.0e-4f)
+        {
+            if (! d.konRunning) { d.konsole.reset(); d.konRunning = true; }
+            d.konsole.setMute (tuning && Vb (v, P::TunerMute));
+            d.konsole.process (x, d.konOut.data(), n);
+            for (int i = 0; i < n; ++i) y[i] += d.konOut[(size_t) i] * d.konMix.next();
+        }
+        else d.konRunning = false;
         for (int i = 0; i < n; ++i)
         {
             const float o = y[i];
@@ -1061,6 +1085,7 @@ void Engine::idle()
     auto& d = *impl;
     d.drone.analyse (d.play.level);
     d.capture.collect();
+    d.konsole.idle();
     d.reverb.convolver().collect();
 
     // the listener's note, about 25 times a second while the projector reacts (0.6.1)

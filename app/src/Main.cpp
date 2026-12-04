@@ -27,6 +27,7 @@
 #endif
 #include "SystemHealth.h"
 #include "Projector.h"
+#include "kon/KonsoleRig.h"
 #include "ServicePin.h"
 #include "PowerKeyInput.h"
 #include "keystone/PowerKey.h"
@@ -684,6 +685,12 @@ private:
         controller->kalParams = [this] { return rack ? rack->paramsJson() : std::string ("[]"); };
         controller->onKalSet = [this] (int i, float v) { if (rack) rack->setParam (i, v); };
         controller->onKalMode = [this] (bool on) { if (rack) rack->setMode (on); };
+        // Konsole (0.7.0): the projector rests while the guitar rig is up
+        controller->onKonMode = [this] (bool on)
+        {
+            if (projector) projector->setResting (on);
+            Logger::writeToLog (on ? "Konsole up: the projector rests" : "Konsole down");
+        };
         rack->onChanged = [this] (const std::string& c) { controller->kalChanged (c); flush(); };
         rack->onLost = [this] (const std::string& why) { controller->kalLost (why); flush(); };
         controller->footswitchStatus = [this] { return midi ? midi->status().toStdString() : std::string(); };
@@ -1138,6 +1145,13 @@ private:
             v.screen = ks::floor::Screen::TapTempo;
             v.bpm = engine.getParam (ks::P::Tempo);
             v.taps = controller->tapsSinceArmed();
+        }
+        else if (controller->konsole())
+        {
+            v.screen = ks::floor::Screen::Konsole;
+            const auto f = controller->konsoleRig().floor();
+            v.konPreset = f.preset; v.konMode = f.mode; v.konScene = f.scene; v.konNames = f.names; v.konOn = f.on; v.konHold = f.holding;
+            v.bpm = (float) f.bpm;
         }
         else if (kal)
         {

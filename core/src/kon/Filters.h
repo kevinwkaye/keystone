@@ -1,9 +1,9 @@
 #pragma once
-// Kosmos filters: Envelope filter, Wah, Auto wah, EQ.
+// Konsole filters: Envelope filter, Wah, Auto wah, EQ.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 // ---------------------------------------------------------------------------------------
 // Envelope filter (Mu-Tron III): a zero-delay state-variable filter, stable at any
@@ -218,4 +218,4 @@ private:
     bool cutLow = false, cutHigh = false;
     std::array<Biquad, 6> bands;
 };
-} // namespace ks::kos
+} // namespace ks::kon

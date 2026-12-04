@@ -1,5 +1,5 @@
 #pragma once
-// Kosmos (0.7.0): Kevin's guitar rig. A grid of two lanes, built from blocks.
+// Konsole (0.7.0): Kevin's guitar rig. A grid of two lanes, built from blocks.
 //
 //   in -> shared blocks -> split -> Lane A blocks --\
 //                              \-> Lane B blocks ---> blend -> shared blocks -> out
@@ -13,7 +13,7 @@
 // the housekeeping thread. A change of layout builds a new graph off the audio thread and
 // hands it over; blocks that stay keep their state (a delay's repeats carry on).
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
 #include <array>
 #include <atomic>
@@ -23,11 +23,11 @@
 #include <string>
 #include <vector>
 
-namespace ks::kos
+namespace ks::kon
 {
 enum Section : int { Pre = 0, LaneA = 1, LaneB = 2, Post = 3 };
 
-// movement on one control (the boutique features, for Kosmos): a ramp, a wave or your playing
+// movement on one control (the boutique features, for Konsole): a ramp, a wave or your playing
 struct Move
 {
     int kind = 0;          // 0 none, 1 ramp, 2 wave, 3 your playing
@@ -63,11 +63,11 @@ struct RigSpec
 
 struct BlockCost { std::string uid, type; float pct = 0; bool on = false; bool asleep = true; };
 
-class Kosmos
+class Konsole
 {
 public:
-    Kosmos();
-    ~Kosmos();
+    Konsole();
+    ~Konsole();
 
     void prepare (double sampleRate, int maxBlock);
     double sampleRate() const { return sr; }
@@ -141,4 +141,4 @@ private:
     struct Audio;
     std::unique_ptr<Audio> au;
 };
-} // namespace ks::kos
+} // namespace ks::kon

@@ -1,5 +1,5 @@
 #pragma once
-// Kosmos delays: Tape echo, Analog, Digital, Reverse, Lo-fi.
+// Konsole delays: Tape echo, Analog, Digital, Reverse, Lo-fi.
 //
 // Every one is a Tail block: switched off it stops listening and its repeats ring out. The
 // feedback runs through filters and a soft ceiling, so even past self-oscillation it stays
@@ -8,10 +8,10 @@
 // while you play and lets them bloom in the gaps. Hold (footswitch D) keeps the repeats
 // going forever while it's held.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 #include "Mods.h"   // syncBeats, kSyncChoices
 
-namespace ks::kos
+namespace ks::kon
 {
 class DelayCore
 {
@@ -324,4 +324,4 @@ private:
     DelayCore core;
     Lfo lfo;
 };
-} // namespace ks::kos
+} // namespace ks::kon

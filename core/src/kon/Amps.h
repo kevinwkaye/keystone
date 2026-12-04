@@ -1,5 +1,5 @@
 #pragma once
-// Kosmos amps: the NAM capture and the Simple amp.
+// Konsole amps: the NAM capture and the Simple amp.
 //
 // The Simple amp is a real circuit-shaped amp, not three EQ bands and a tanh: triode stages
 // that clip harder on one side and shift their own bias as you dig in, coupling-cap roll-offs
@@ -9,14 +9,14 @@
 // loudness-matched, with the same EQ after it; with no capture loaded it falls back to the
 // Simple amp's Crunch so it's never silent.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 #include "../Drive.h"   // CaptureSlot (NAM handover to the audio thread)
 
 #include <atomic>
 #include <mutex>
 #include <string>
 
-namespace ks::kos
+namespace ks::kon
 {
 // ---------------------------------------------------------------------------------------
 // The FMV tone stack (bass, mid, treble), third order, bilinear transform
@@ -205,7 +205,7 @@ private:
 // ---------------------------------------------------------------------------------------
 // NAM capture
 // ---------------------------------------------------------------------------------------
-std::atomic<float>& interfaceDbu();   // the interface's full scale in dBu (Kosmos setup), Catalogue.cpp
+std::atomic<float>& interfaceDbu();   // the interface's full scale in dBu (Konsole setup), Catalogue.cpp
 
 inline const BlockDef& namDef()
 {
@@ -307,4 +307,4 @@ private:
     mutable std::mutex nameLock;
     std::string name, path_;
 };
-} // namespace ks::kos
+} // namespace ks::kon

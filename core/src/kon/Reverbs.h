@@ -1,5 +1,5 @@
 #pragma once
-// Kosmos reverbs: Spring, Plate, Room, Hall, Cloud, Shimmer.
+// Konsole reverbs: Spring, Plate, Room, Hall, Cloud, Shimmer.
 //
 // The rooms are an eight-line feedback delay network (fast Hadamard mixing, so every line
 // feeds every other evenly), with diffusion in front for density, a little modulation inside
@@ -7,11 +7,11 @@
 // at their own rates. Hold (footswitch D) or Freeze makes the tail infinite. The spring is
 // its own model: springs as dispersive delay loops, which gives the drip and the boing.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 #include "Mods.h"
 #include "Pitch.h"   // Shifter (shimmer)
 
-namespace ks::kos
+namespace ks::kon
 {
 class Fdn
 {
@@ -438,4 +438,4 @@ private:
     Lfo mod;
     AdaaTanh drive;
 };
-} // namespace ks::kos
+} // namespace ks::kon

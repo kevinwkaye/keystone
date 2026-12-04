@@ -1,13 +1,13 @@
 #pragma once
-// Kosmos cab: three cabinets and a microphone, as minimum-phase FIRs (about 21 ms, no
+// Konsole cab: three cabinets and a microphone, as minimum-phase FIRs (about 21 ms, no
 // latency), designed from each speaker's response: the box's low resonance (open back rolls
 // off sooner), the cone's mid peaks and breakup, the steep top, and the small irregularities
 // a real cone has. Bright moves the mic from off-axis to the dust cap. Room adds the first
 // few reflections. All sizes are loudness-matched.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 inline const BlockDef& cabDef()
 {
@@ -150,4 +150,4 @@ private:
     TptOnePole roomLp;
     Smoothed roomG;
 };
-} // namespace ks::kos
+} // namespace ks::kon

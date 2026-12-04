@@ -1,11 +1,16 @@
-// Kosmos tests and bench (0.7.0): every block through the quality checklist, the grid's
+// Konsole tests and bench (0.7.0): every block through the quality checklist, the grid's
 // promises, CPU per block, and renders of the DI library for listening.
 //
-//   kosmos_tests                      all checks, writes bench-kosmos.md
-//   kosmos_tests --render <di> <out>  every block's presets through the DI takes, as WAVs
-#include "../src/kos/Kosmos.h"
-#include "../src/kos/Block.h"
-#include "../src/kos/KosDsp.h"
+//   konsole_tests                      all checks, writes bench-konsole.md
+//   konsole_tests --render <di> <out>  every block's presets through the DI takes, as WAVs
+#include "../src/kon/Konsole.h"
+#include "../src/kon/Block.h"
+#include "../src/kon/KonDsp.h"
+#include "../src/kon/KonsoleRig.h"
+#include "../src/kon/Amps.h"
+#include "keystone/Controller.h"
+#include "keystone/Engine.h"
+#include "../third_party/nlohmann/json.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -20,7 +25,7 @@
 #include <string>
 #include <vector>
 
-using namespace ks::kos;
+using namespace ks::kon;
 namespace fs = std::filesystem;
 
 static int failures = 0, checks = 0;
@@ -87,7 +92,7 @@ static bool finite (const std::vector<float>& x) { for (float v : x) if (! std::
 // ---------------------------------------------------------------------------------------
 struct Rig
 {
-    Kosmos k;
+    Konsole k;
     RigSpec spec;
     explicit Rig (const std::string& type, std::function<void (BlockSpec&)> tweak = {}, int section = Pre)
     {
@@ -130,7 +135,7 @@ static double aliasing (const std::string& type, float hz, float level)
         const double h = f / hz;
         const double off2 = std::fabs (h - std::round (h)) * hz;
         if (std::fabs (f - hz) < 30) fund = std::max (fund, m);
-        else if (off2 > 40 && f < 20000 && f > 60) { if (m > worst && std::getenv ("KOS_DEBUG")) std::printf ("   alias %.0f Hz %.1f\n", f, m); worst = std::max (worst, m); }
+        else if (off2 > 40 && f < 20000 && f > 60) { if (m > worst && std::getenv ("KON_DEBUG")) std::printf ("   alias %.0f Hz %.1f\n", f, m); worst = std::max (worst, m); }
     }
     return worst - fund;
 }
@@ -219,7 +224,7 @@ static void drivesAndAliasing()
 // ---------------------------------------------------------------------------------------
 // the grid's promises
 // ---------------------------------------------------------------------------------------
-static std::vector<float> runRig (Kosmos& k, const std::vector<float>& in)
+static std::vector<float> runRig (Konsole& k, const std::vector<float>& in)
 {
     std::vector<float> out (in.size());
     for (size_t i = 0; i < in.size(); i += kBlock) k.process (in.data() + i, out.data() + i, (int) std::min<size_t> (kBlock, in.size() - i));
@@ -240,7 +245,7 @@ static void grid()
     // lows and highs split, nothing in the lanes, blend at 50: the crossover sums flat
     for (int mode : { 1, 2 })
     {
-        Kosmos k; k.prepare (kSr, kBlock);
+        Konsole k; k.prepare (kSr, kBlock);
         RigSpec s; s.splitMode = mode; s.blend = 0.5f;
         s.blocks.push_back (block ("a", "eq", LaneA));   // a flat EQ in each lane, so the lanes run
         s.blocks.push_back (block ("b", "eq", LaneB));
@@ -252,7 +257,7 @@ static void grid()
     }
     // a layout change keeps a delay's repeats going
     {
-        Kosmos k; k.prepare (kSr, kBlock);
+        Konsole k; k.prepare (kSr, kBlock);
         RigSpec s; s.blocks.push_back (block ("d", "digital", Post));
         k.apply (s);
         runRig (k, g);
@@ -263,7 +268,7 @@ static void grid()
     }
     // switching a delay off: its tail rings out; on: no click
     {
-        Kosmos k; k.prepare (kSr, kBlock);
+        Konsole k; k.prepare (kSr, kBlock);
         RigSpec s; s.blocks.push_back (block ("d", "hall", Post));
         k.apply (s);
         runRig (k, g);
@@ -273,7 +278,7 @@ static void grid()
     }
     // a switched-off insert block costs nothing and switching it on doesn't click
     {
-        Kosmos k; k.prepare (kSr, kBlock);
+        Konsole k; k.prepare (kSr, kBlock);
         RigSpec s; auto b = block ("m", "muff", Pre); b.on = false; s.blocks.push_back (b);
         k.apply (s);
         runRig (k, g);
@@ -293,7 +298,7 @@ static void grid()
     }
     // scenes: a control glides to its new value over the time asked
     {
-        Kosmos k; k.prepare (kSr, kBlock);
+        Konsole k; k.prepare (kSr, kBlock);
         RigSpec s; s.blocks.push_back (block ("e", "eq", Pre));
         k.apply (s);
         runRig (k, std::vector<float> (4800, 0.0f));
@@ -305,7 +310,7 @@ static void grid()
     }
     // the output never goes past full scale, whatever's in the chain
     {
-        Kosmos k; k.prepare (kSr, kBlock);
+        Konsole k; k.prepare (kSr, kBlock);
         RigSpec s;
         auto b1 = block ("1", "boost", Pre); b1.v[0] = 20; s.blocks.push_back (b1);
         auto b2 = block ("2", "muff", Pre); b2.v[2] = 12; s.blocks.push_back (b2);
@@ -322,7 +327,7 @@ static void grid()
 static void wholeRig()
 {
     std::printf ("A full rig\n");
-    Kosmos k; k.prepare (kSr, kBlock);
+    Konsole k; k.prepare (kSr, kBlock);
     RigSpec s;
     s.blocks = { block ("c", "optical", Pre), block ("h", "hum", Pre), block ("g", "gate", Pre),
                  block ("m", "muff", LaneA), block ("a", "amp", LaneA), block ("ca", "cab", LaneA),
@@ -395,7 +400,7 @@ static int render (const fs::path& di, const fs::path& out, const std::vector<st
         if (in.empty()) continue;
         for (const auto& [name, spec] : rigs)
         {
-            Kosmos k; k.prepare (kSr, kBlock); k.apply (spec);
+            Konsole k; k.prepare (kSr, kBlock); k.apply (spec);
             auto pad = in; pad.resize (in.size() + (size_t) (3 * kSr), 0.0f);
             writeWav (out / (e.path().stem().string() + "__" + name + ".wav"), runRig (k, pad));
         }
@@ -420,15 +425,120 @@ static std::vector<std::pair<std::string, RigSpec>> listeningRigs()
     return v;
 }
 
+// ---------------------------------------------------------------------------------------
+// the controller: getting there and back, the footswitches, presets that survive a restart,
+// a real NAM capture
+// ---------------------------------------------------------------------------------------
+static void controller (const char* capture)
+{
+    std::printf ("Konsole in Keystone\n");
+    using nlohmann::json;
+    const fs::path dir = fs::temp_directory_path() / "konsole_tests";
+    fs::remove_all (dir);
+    fs::create_directories (dir / "caps");
+    ks::Engine e;
+    e.prepare (kSr, 64);
+    auto c = std::make_unique<ks::Controller> (e, dir.string(), (dir / "caps").string());
+    c->load();
+    std::vector<std::string> out;
+    auto drain = [&] { auto b = c->takeBroadcasts(); out.insert (out.end(), b.begin(), b.end()); };
+    auto lastKon = [&] { for (auto it = out.rbegin(); it != out.rend(); ++it) if (it->find ("\"konState\"") != std::string::npos) return json::parse (*it); return json(); };
+    double t = 0;
+    auto tap = [&] (int sw) { c->footswitchPress (sw, t); t += 0.08; c->footswitchRelease (sw, t); t += 0.5; c->tick (t); drain(); };
+    auto hold = [&] (int sw) { c->footswitchPress (sw, t); for (int i = 0; i < 12; ++i) { t += 0.06; c->tick (t); } c->footswitchRelease (sw, t); t += 0.5; c->tick (t); drain(); };
+    auto both = [&] (int a, int b, bool longHold)
+    {
+        c->footswitchPress (a, t); t += 0.03; c->footswitchPress (b, t);
+        const int ticks = longHold ? 25 : 1;
+        for (int i = 0; i < ticks; ++i) { t += 0.06; c->tick (t); }
+        c->footswitchRelease (a, t); c->footswitchRelease (b, t); t += 0.5; c->tick (t); drain();
+    };
+    // Kaleidoscope, then hold A and B: on round to Konsole
+    c->handleMessage (R"({"t":"kal","on":true})", [] (const std::string&) {});
+    both (0, 1, true);
+    CHECK (c->konsole() && e.meters().rig == 3, "from Kaleidoscope, hold A and B: Konsole (rig %d)", e.meters().rig);
+    auto k = lastKon();
+    CHECK (k.value ("name", std::string()) == "Wall of Light" && k["blocks"].size() >= 8, "Konsole opens on its first preset, Wall of Light (%zu blocks)", k["blocks"].size());
+    // sound through the whole engine
+    {
+        auto in = chord (1.5f, 0.3f);
+        std::vector<float> o (in.size());
+        for (size_t i = 0; i < in.size(); i += 64) e.process (in.data() + i, o.data() + i, 64);
+        CHECK (finite (o) && rmsDb (o, 24000) > -40 && peakOf (o) <= 1.0f, "Konsole plays through Keystone's engine (%.0f dB)", rmsDb (o, 24000));
+    }
+    tap (2);
+    CHECK (lastKon().value ("scene", -1) == 2, "tap C: scene C (Wall)");
+    both (2, 3, false);
+    CHECK (lastKon().value ("mode", -1) == 1, "tap C and D together: Stomp mode");
+    const bool muffWas = lastKon()["blocks"][2].value ("on", false);
+    tap (0);
+    CHECK (lastKon()["blocks"][2].value ("on", true) != muffWas, "Stomp mode, tap A: the Muff switches");
+    both (2, 3, false);
+    hold (1);
+    CHECK (lastKon().value ("name", std::string()) == "Drift", "hold B: the next preset, Drift");
+    // the phone: add a block, change a control, save, and it's there after a restart
+    c->handleMessage (R"({"t":"kon","op":"add","type":"phaser","sec":3})", [] (const std::string&) {});
+    drain();
+    k = lastKon();
+    bool hasPhaser = false; std::string uid;
+    for (auto& b : k["blocks"]) if (b["type"] == "phaser") { hasPhaser = true; uid = b["uid"]; }
+    CHECK (hasPhaser, "the phone adds a Phaser");
+    c->handleMessage (json { { "t", "kon" }, { "op", "set" }, { "uid", uid }, { "i", 0 }, { "v", 3.3 } }.dump(), [] (const std::string&) {});
+    c->handleMessage (R"({"t":"kon","op":"save"})", [] (const std::string&) {});
+    drain();
+    for (int i = 0; i < 20; ++i) c->handleMessage (R"({"t":"kon","op":"add","type":"spring","sec":3})", [] (const std::string&) {});
+    drain();
+    CHECK ((int) lastKon()["blocks"].size() <= ks::kon::KonsoleRig::kMaxBlocks, "never more than 14 blocks (%zu)", lastKon()["blocks"].size());
+    // the floor screen
+    const auto f = c->konsoleRig().floor();
+    CHECK (f.preset == "Drift" && f.names[0] == "Noodle", "the floor screen shows the preset and its scenes");
+    both (0, 1, true);
+    CHECK (! c->konsole() && e.meters().rig == 0, "hold A and B: round to Keystone");
+    c.reset();
+    {
+        ks::Engine e2; e2.prepare (kSr, 64);
+        ks::Controller c2 (e2, dir.string(), (dir / "caps").string());
+        c2.load();
+        c2.setKonsole (true);
+        auto b2 = c2.takeBroadcasts();
+        json st; for (auto& m : b2) if (m.find ("\"konState\"") != std::string::npos) st = json::parse (m);
+        bool kept = false;
+        for (auto& b : st["blocks"]) if (b["type"] == "phaser" && std::fabs (b["v"][0].get<float>() - 3.3f) < 0.01f) kept = true;
+        CHECK (kept, "a saved change is there after a restart");
+        // a NAM capture
+        if (capture && fs::exists (capture))
+        {
+            fs::copy_file (capture, dir / "caps" / "Test amp.nam", fs::copy_options::overwrite_existing);
+            for (auto& b : st["blocks"]) if (b["type"] == "spring") c2.handleMessage (json { { "t", "kon" }, { "op", "remove" }, { "uid", b["uid"] } }.dump(), [] (const std::string&) {});
+            c2.takeBroadcasts();
+            c2.handleMessage (R"({"t":"kon","op":"add","type":"nam","sec":0})", [] (const std::string&) {});
+            b2 = c2.takeBroadcasts();
+            std::string nuid;
+            for (auto& m : b2) if (m.find ("\"konState\"") != std::string::npos) { const auto js = json::parse (m); for (auto& b : js["blocks"]) if (b["type"] == "nam") nuid = b["uid"]; }
+            c2.handleMessage (json { { "t", "kon" }, { "op", "capture" }, { "uid", nuid }, { "file", "Test amp.nam" } }.dump(), [] (const std::string&) {});
+            auto in = chord (1.0f, 0.3f);
+            std::vector<float> o (in.size());
+            for (size_t i = 0; i < in.size(); i += 64) e2.process (in.data() + i, o.data() + i, 64);
+            auto* nb = dynamic_cast<ks::kon::NamAmp*> (e2.konsole().block (nuid));
+            CHECK (nb && nb->status() == "Test amp" && finite (o) && rmsDb (o, 24000) > -50, "a NAM capture loads and plays (%s, %.1f%% of a core here)", nb ? nb->status().c_str() : "?", nb ? nb->measuredCostPct() : 0.0f);
+            char line[200]; std::snprintf (line, sizeof line, "## NAM\n\nA1 standard capture: %.1f%% of one core on the build machine.\n\n", nb ? nb->measuredCostPct() : 0.0f); report += line;
+        }
+        else std::printf ("  skip  no capture to test with\n");
+    }
+    fs::remove_all (dir);
+}
+
 int main (int argc, char** argv)
 {
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
     if (argc >= 4 && std::string (argv[1]) == "--render") return render (argv[2], argv[3], listeningRigs());
+    const char* capture = argc > 1 ? argv[1] : nullptr;
+    controller (capture);
     everyBlock();
     drivesAndAliasing();
     grid();
     wholeRig();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
-    std::ofstream ("bench-kosmos.md") << "# Kosmos bench\n\nCPU is the share of one core on the build machine at 48 kHz, 128-sample blocks.\n\n" << report;
+    std::ofstream ("bench-konsole.md") << "# Konsole bench\n\nCPU is the share of one core on the build machine at 48 kHz, 128-sample blocks.\n\n" << report;
     return failures == 0 ? 0 : 1;
 }

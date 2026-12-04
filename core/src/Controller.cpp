@@ -1,4 +1,5 @@
 #include "keystone/Controller.h"
+#include "kon/KonsoleRig.h"
 #include "keystone/Pedals.h"
 
 #include "Analysis.h"
@@ -74,6 +75,9 @@ struct Controller::Song
 
 struct Controller::State
 {
+    // Konsole (0.7.0)
+    bool kon = false;
+    std::unique_ptr<kon::KonsoleRig> konRig;
     // the watch: last wrist message, and the hold of C that puts it live
     double watchSeen = -1;
     bool watchLive = false, watchGliding = false, watchWasActive = false, watchHaveRef = false;
@@ -336,6 +340,10 @@ Controller::Controller (Engine& e, std::string data, std::string caps)
     s->logic.onEvent = [this] (int sw, FootswitchLogic::Event ev) { onFootswitch (sw, (int) ev); };
     s->recorder = std::make_unique<Recorder> (fromPath (toPath (dataDir) / "Recordings"));
     engine.setRecorder (s->recorder.get());
+    s->konRig = std::make_unique<kon::KonsoleRig> (engine.konsole(), dataDir, capturesDir);
+    s->konRig->toast = [this] (const std::string& t) { queueToast (t); };
+    s->konRig->mark = [this] (const std::string& w) { mark (w); };
+    s->konRig->log = [this] (const std::string& w) { if (onLog) onLog (w); };
 }
 
 Controller::~Controller()
@@ -486,6 +494,7 @@ static std::vector<Controller::Song> readList (const json& j, const std::map<std
 
 void Controller::load()
 {
+    s->konRig->load();   // Konsole's presets (0.7.0)
     // Keystone's setlist; the band's songs on a first run
     const auto sl = readJsonOrBackup (toPath (dataDir), listFile (0), onLog);
     s->songs = readList (sl, defaults(), "Song", kMaxEntries, true);
@@ -621,6 +630,7 @@ void Controller::saveSettings() const
     j["captureShort"] = s->captureShort;
     j["space"] = s->spaceFile;
     j["rig"] = s->rig;
+    j["kon"] = s->kon;   // Konsole is up (0.7.0); its own state comes as konState
     j["footMode"] = s->footMode;
     j["gigLock"] = s->gigLock;
     j["myDefaults"] = s->myDefaults;
@@ -670,6 +680,7 @@ void Controller::setRig (int r, bool announce)
     engine.setBrake (false);
     r = r == 1 ? 1 : 0;
     if (s->kal) setKaleidoscope (false, false);   // picking a rig puts Kaleidoscope away
+    if (s->kon) setKonsole (false, false);          // and Konsole
     if (r == s->rig) { if (announce) { queueState(); queueToast (r == 1 ? "KUDDLE" : "KEYSTONE"); } return; }
     if (s->rig == 1) saveLoop (true);         // Kuddle's loop is safe before Kuddle rests
     saveSetlist();                           // the resting rig's list as it was
@@ -769,7 +780,7 @@ void Controller::tapTempo (double now)
 int Controller::footMode() const { return s->footMode; }
 
 // A and B are separate presses in Keystone's Song mode, a combo (held: swap rig) otherwise
-void Controller::syncPairs() { s->logic.pairEnabled = { s->rig == 1 || s->kal || s->footMode == 0, true }; }
+void Controller::syncPairs() { s->logic.pairEnabled = { s->rig == 1 || s->kal || s->kon || s->footMode == 0, true }; }
 
 void Controller::setFootMode (int m)
 {
@@ -1097,6 +1108,7 @@ void Controller::setKaleidoscope (bool on, bool announce)
 {
     if (on == s->kal) { if (announce) queueState(); return; }
     if (on && s->gigLock) { queueToast ("GIG LOCK IS ON"); queueState(); return; }
+    if (on && s->kon) setKonsole (false, false);
     engine.setRunaway (false);
     engine.setBrake (false);
     engine.setSqueeze (false);
@@ -1146,6 +1158,39 @@ void Controller::loadPedal (const std::string& id)
     queue (dumps (json { { "t", "kalParams" }, { "id", s->kalId }, { "params", json::parse (kalParamsJson()) } }));
     queueToast (id.empty() ? std::string ("PEDAL PUT AWAY") : toUpper (info != nullptr ? info->name : id));
     mark (id.empty() ? std::string ("Kaleidoscope: no pedal") : "Kaleidoscope: " + std::string (info != nullptr ? info->name : id));
+}
+
+// ---------------------------------------------------------------------------------------
+// Konsole (0.7.0): the guitar rig, on its own. Loading it puts Keystone and Kuddle to sleep
+// and the host rests the projector, so Konsole has the Pi to itself.
+// ---------------------------------------------------------------------------------------
+bool Controller::konsole() const { return s->kon; }
+kon::KonsoleRig& Controller::konsoleRig() { return *s->konRig; }
+
+void Controller::setKonsole (bool on, bool announce)
+{
+    if (on == s->kon) { if (announce) { queueState(); queue (s->konRig->stateJson()); } return; }
+    if (on && s->gigLock) { queueToast ("GIG LOCK IS ON"); queueState(); return; }
+    engine.setRunaway (false);
+    engine.setBrake (false);
+    engine.setSqueeze (false);
+    if (on)
+    {
+        if (s->kal) setKaleidoscope (false, false);
+        engine.action (Action::DroneClear);
+        s->droneHeld = false;
+        if (s->rig == 1) saveLoop (true);
+    }
+    s->kon = on;
+    s->tapArmed = false;
+    syncPairs();
+    engine.setRig (on ? 3 : s->rig);
+    s->konRig->activate (on);
+    if (! on && s->rig == 0) engine.setPedalBank (s->bank);
+    if (onKonMode) onKonMode (on);
+    if (announce) { queueState(); queueToast (on ? "KONSOLE" : (s->rig == 1 ? "KUDDLE" : "KEYSTONE")); }
+    queue (s->konRig->stateJson());
+    mark (on ? std::string ("Konsole: ") + s->konRig->floor().preset : (s->rig == 1 ? "Kuddle: " + songName (s->current) : "Keystone: " + songLabel (s->current)));
 }
 
 std::string Controller::kalParamsJson() const
@@ -1223,10 +1268,10 @@ Controller::ComboHold Controller::comboHold (double now) const
     if (tunerOn()) return h;
     const double ab = s->logic.comboHeldFor (0, now), cd = s->logic.comboHeldFor (1, now);
     const float k = (float) FootswitchLogic::kComboHoldSeconds;
-    if (ab >= 0 && (s->kal || s->rig == 1 || s->footMode == 0))
+    if (ab >= 0 && (s->kal || s->kon || s->rig == 1 || s->footMode == 0))
     {
         h.progress = std::clamp ((float) ab / k, 0.0f, 1.0f);
-        h.target = s->kal ? "KEYSTONE" : s->rig == 0 ? "KUDDLE" : s->gigLock ? "KEYSTONE" : "KALEIDOSCOPE";
+        h.target = s->kon ? "KEYSTONE" : s->kal ? "KONSOLE" : s->rig == 0 ? "KUDDLE" : s->gigLock ? "KEYSTONE" : "KALEIDOSCOPE";
     }
     else if (cd >= 0 && s->rig == 1 && ! s->kal)
     {
@@ -1387,11 +1432,30 @@ void Controller::onFootswitch (int sw, int ev)
     const bool tuning = tunerOn();
     auto toggle = [&] (P p) { setValue (p, value (p) > 0.5f ? 0.0f : 1.0f); };
     auto now = steadyNow;
+    if (s->kon)
+    {
+        // Konsole (0.7.0): tap A to D a scene (or a block in Stomp mode); tap C and D together
+        // swaps Scenes and Stomp; tap A and B together arms tap tempo, then B taps. Hold A
+        // the previous preset, hold B the next, hold C the tuner, hold D Hold (freeze,
+        // infinite, hold) while it's down. Hold A and B: round to Keystone.
+        auto& k = *s->konRig;
+        if (ev == E::ComboHoldAB) { if (! tuning) { k.disarmTap(); setRig (0); } return; }
+        if (ev == E::HoldStart && sw == 2) { engine.action (Action::TunerToggle); queueState(); return; }
+        if (tuning) { if (ev == E::Tap) { engine.action (Action::TunerOff); queueState(); } return; }
+        if (ev == E::ComboCD) { k.toggleMode(); queue (k.stateJson()); return; }
+        if (ev == E::ComboAB) { k.armTap(); queue (k.stateJson()); return; }
+        if (ev == E::HoldStart && sw == 0) { k.stepPreset (-1); queue (k.stateJson()); return; }
+        if (ev == E::HoldStart && sw == 1 && ! k.tapArmed()) { k.stepPreset (1); queue (k.stateJson()); return; }
+        if (ev == E::HoldStart && sw == 3) { k.hold (true); queue (k.stateJson()); return; }
+        if (ev == E::HoldEnd && sw == 3) { k.hold (false); queue (k.stateJson()); return; }
+        if (ev == E::Tap) { k.tapSwitch (sw); queue (k.stateJson()); }
+        return;
+    }
     if (s->kal)
     {
         // Kaleidoscope, picking a pedal (once one is loaded the host hands it the footswitches):
         // tap A back, B on, D load the one showing; hold C the tuner; hold A and B to leave
-        if (ev == E::ComboHoldAB) { if (! tuning) setRig (0); return; }   // round to Keystone
+        if (ev == E::ComboHoldAB) { if (! tuning) setKonsole (true); return; }   // on round to Konsole (0.7.0)
         if (ev == E::HoldStart && sw == 2) { engine.action (Action::TunerToggle); queueState(); return; }
         if (ev != E::Tap) return;
         if (tuning) { engine.action (Action::TunerOff); queueState(); return; }
@@ -2716,6 +2780,7 @@ std::string Controller::meterJson (float cpuLoad, int bufferSize, double sampleR
     }
     if (s->listenBusy.load()) j["listen"] = { { "done", s->listenDone.load() }, { "of", s->listenTotal.load() } };
     j["out"] = std::round (gainToDb (m.outPeak) * 10) / 10;
+    if (s->kon) j["kon"] = json::parse (s->konRig->meterJson());
     j["rms"] = std::round (gainToDb (m.outRms) * 10) / 10;
     j["in"] = std::round (gainToDb (m.inPeak) * 10) / 10;
     j["lim"] = std::round (m.limiterReduction * 10) / 10;
@@ -2863,6 +2928,16 @@ void Controller::handleMessageInner (const std::string& line, const std::functio
         else setKaleidoscope (on);
     }
     else if (t == "kalLoad") loadPedal (m.value ("id", std::string()));
+    else if (t == "konMode") setKonsole (m.value ("on", ! s->kon));
+    else if (t == "kon")
+    {
+        const auto r = s->konRig->message (m);
+        if (! r.empty())
+        {
+            if (r.find ("\"konCatalogue\"") != std::string::npos) reply (r);   // just for the asker
+            else queue (r);
+        }
+    }
     else if (t == "kalPick")
     {
         s->kalPick = std::max (0, m.value ("i", 0));

@@ -1,9 +1,9 @@
 #pragma once
-// Kosmos dynamics: Optical comp, Studio comp, Gate, Swell, Boost, Hum filter.
+// Konsole dynamics: Optical comp, Studio comp, Gate, Swell, Boost, Hum filter.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 // ---------------------------------------------------------------------------------------
 // Optical comp: a feedback compressor around a light cell. The cell lights quickly (about
@@ -342,4 +342,4 @@ private:
     std::array<BiquadD, kH> notch;
     EnvFollow play;
 };
-} // namespace ks::kos
+} // namespace ks::kon

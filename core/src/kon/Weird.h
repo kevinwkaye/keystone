@@ -1,16 +1,16 @@
 #pragma once
-// Kosmos weird: Speckle, Bitrot, Gloss pad and Freeze.
+// Konsole weird: Speckle, Bitrot, Gloss pad and Freeze.
 //
 // Speckle, Bitrot and Gloss are the very engines Keystone runs (and Speckle the one that
 // nulls against the plugin), so they sound the same here, just fed a guitar.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 #include "../Modules.h"
 #include "../Grains.h"
 #include "../Gloss.h"
 #include "../bit/BitrotEngine.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 // Keystone's parameter defaults, for the engines that read them
 inline const Vals& keystoneDefaults()
@@ -255,4 +255,4 @@ private:
     std::vector<float> buf;
     std::array<Delay, 3> ap;
 };
-} // namespace ks::kos
+} // namespace ks::kon

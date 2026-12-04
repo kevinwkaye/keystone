@@ -15,6 +15,7 @@
 
 namespace ks
 {
+namespace kon { class KonsoleRig; }
 class Controller
 {
 public:
@@ -120,6 +121,11 @@ public:
     std::function<std::string()> kalParams;               // the loaded pedal's controls and values (JSON array)
     std::function<void (int index, float value01)> onKalSet;
     std::function<void (bool on)> onKalMode;              // Kaleidoscope up or down: the host routes the pedals
+    // ---- Konsole (0.7.0): the guitar rig, on its own like Kaleidoscope ----
+    bool konsole() const;
+    void setKonsole (bool on, bool announce = true);
+    kon::KonsoleRig& konsoleRig();
+    std::function<void (bool on)> onKonMode;              // Konsole up or down: the host rests the projector
     void kalChanged (const std::string& changesJson);     // the host: controls moved by the plugin itself
     void kalLost (const std::string& why);                // the host had to drop the pedal
 

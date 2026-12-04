@@ -62,6 +62,13 @@ var KS = (function () {
         S.namAvailable = m.namAvailable; S.footswitch = m.footswitch; S.audio = m.audio; S.keeperLive = m.keeperLive; S.wifi = m.wifi || null; S.powerCan = !!m.powerCan;
         S.kal = m.kal || { on: false, loaded: '', pick: 0, installed: [], gigLock: false };
         S.loopMode = !!m.loopMode;
+        if (!!m.kon !== !!S.konOn) {
+          // Konsole up or down: the phone may turn on its side while it's up
+          S.konOn = !!m.kon;
+          if (window.KON) KON.reset();
+          try { if (window.KeystoneNative && KeystoneNative.setOrientation) KeystoneNative.setOrientation(S.konOn ? 'sensor' : 'portrait'); } catch (e) {}
+          if (S.konOn) { send({ t: 'kon', op: 'state' }); send({ t: 'kon', op: 'catalogue' }); }
+        }
         S.moves = m.moves || {}; S.morph = m.morph || { heel: false, toe: false, list: [] };
         if (!S.kal.loaded) { S.kalParams = []; S.kalId = ''; }
         else if (S.kal.loaded !== S.kalId) send({ t: 'kalParams' });
@@ -83,6 +90,7 @@ var KS = (function () {
         break;
       case 'meter':
         S.meter = m;
+        if (S.konOn && window.KON) { KON.meters(); break; }
         if (m.bank != null && m.bank !== S.bank) { S.bank = m.bank; queueRender(true); }
         if (m.rig != null && m.rig !== S.rig) { S.rig = m.rig; queueRender(); }
         if (m.tuner) tunerState(true); else if (S.tuner) tunerState(false);
@@ -124,6 +132,12 @@ var KS = (function () {
         S.takes = m.list || []; S.takesFree = m.free || 0;
         if (S.screen === 'recorder') queueRender(true);
         break;
+      case 'konState':   // Konsole (0.7.0)
+        if (window.KON) KON.onState(m);
+        queueRender(); break;
+      case 'konCatalogue':
+        if (window.KON) KON.onCatalogue(m);
+        queueRender(); break;
       case 'kalParams':
         S.kalParams = m.params || []; S.kalId = m.id || '';
         queueRender(); break;
@@ -1002,7 +1016,7 @@ var KS = (function () {
   }
 
   // Rig's status rows, each tagged with the tile it lives under (0.6.23)
-  var RIG_TILES = { keystone: 'Keystone', controls: 'Controls', connection: 'Connection', kal: 'Kaleidoscope', files: 'Files', updates: 'Updates' };
+  var RIG_TILES = { keystone: 'Keystone', controls: 'Controls', connection: 'Connection', kal: 'Kaleidoscope', kon: 'Konsole', files: 'Files', updates: 'Updates' };
   function healthRows() {
     var h = S.health, c = connected(), rows = [];
     if (!c || !h) { rows.push({ g: 'connection', n: 'Phone link', d: S.linkDetail || 'Looking for Keystone', ok: false, st: c ? 'WAITING' : 'SEARCHING' }); return rows; }
@@ -1093,6 +1107,7 @@ var KS = (function () {
       (p ? rigTile('visuals', 'Visuals', vs.name, p.on ? (p.mode === 'black' ? '#F0997B' : '#5DCAA5') : '#8A847A') : '') +
       rigTile('recorder', 'Recorder', rcLine, r.on ? '#E5484D' : on('rec.on') ? '#5DCAA5' : '#8A847A') +
       rigTile('kal', 'Kaleidoscope', S.kal && S.kal.gigLock ? 'Gig lock on' : 'Fourteen pedals to play with', '#8A847A') +
+      rigTile('kon', 'Konsole', S.kal && S.kal.gigLock ? 'Gig lock on' : 'The guitar rig', '#8A847A') +
       rigTile('files', 'Files', 'Send captures, videos\nor a report', S.report && S.report.busy || S.files && S.files.busy ? '#F0C27B' : '#8A847A') +
       rigTile('updates', 'Updates', upNew ? u.latest + ' is out' : u.checking ? 'Checking' : 'Up to date', upNew ? '#4B57FF' : '#8A847A', upNew ? 'NEW' : '');
     return '<section class="screen" style="gap:12px">' + header('Rig', null, head) +
@@ -1138,6 +1153,9 @@ var KS = (function () {
       body = rowList(mine) + wifiCard();
     } else if (pg === 'kal') {
       body = '<section class="card">' + gigLockRow() + '<span class="small">Fourteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>';
+    } else if (pg === 'kon') {
+      body = '<section class="card"><span class="small">Konsole is the guitar rig: two lanes of blocks, scenes and stomps, on its own like Kaleidoscope. While it\'s up, Keystone\'s effects and the projector rest. Turn your phone on its side to play it.</span>' +
+        '<button type="button" class="wide blue" data-act="konOn">Play Konsole</button></section>';
     } else if (pg === 'files') {
       body = filesCard() + reportCard();
     } else if (pg === 'updates') {
@@ -1895,7 +1913,8 @@ var KS = (function () {
   // ---------------------------------------------------------------- Kaleidoscope
   // Tapping the name goes Keystone, Kuddle, Kaleidoscope and round again (Gig lock skips it)
   function rigNext() {
-    if (kalOn()) return { name: 'Keystone', rig: 0 };
+    if (S.konOn) return { name: 'Keystone', rig: 0 };
+    if (kalOn()) return { name: 'Konsole', kon: true };
     if (S.rig === 0) return { name: 'Kuddle', rig: 1 };
     if (S.kal && !S.kal.gigLock) return { name: 'Kaleidoscope', kal: true };
     return { name: 'Keystone', rig: 0 };
@@ -2089,6 +2108,15 @@ var KS = (function () {
     if (soft && active && active.tagName === 'INPUT' && active.type === 'text') return;   // don't wipe typing
     if (soft && S.dragging) return;
     var html;
+    if (S.konOn && window.KON) {
+      // Konsole (0.7.0) has its own landscape pages
+      document.body.classList.add('konsole');
+      document.body.classList.remove('kuddle', 'kal');
+      app.innerHTML = KON.render({ S: S, send: send, toast: toast, refresh: function () { render(true); } });
+      strip();
+      return;
+    }
+    document.body.classList.remove('konsole');
     switch (S.screen) {
       case 'tuner': html = tunerScreen(); break;
       case 'tone': html = kalOn() ? kalToneScreen() : S.schema ? toneScreen() : playScreen(); break;
@@ -2256,6 +2284,7 @@ var KS = (function () {
   document.addEventListener('click', function (e) {
     var t = e.target.closest('button, input[type=checkbox], [data-module]');
     if (!t) return;
+    if (S.konOn && window.KON && KON.click(t)) return;
     var d = t.dataset;
     if (d.go) return go(d.go);
     if (d.rig) { S.rigPage = d.rig; return go('rigsub'); }
@@ -2376,10 +2405,12 @@ var KS = (function () {
       case 'footMode': if (send({ t: 'footMode', m: S.footMode ? 0 : 1 })) { S.footMode = S.footMode ? 0 : 1; render(true); } break;
       case 'rig':
         var nx = rigNext();
+        if (nx.kon) { send({ t: 'konMode', on: true }); break; }
         if (nx.kal) { if (send({ t: 'kal', on: true })) { S.kal.on = true; S.screen = 'play'; render(); } }
         else if (kalOn()) { if (send({ t: 'kal', on: false, rig: nx.rig })) { S.kal.on = false; S.rig = nx.rig; render(); } }
         else if (send({ t: 'rig', r: nx.rig })) { S.rig = nx.rig; render(); }
         break;
+      case 'konOn': send({ t: 'konMode', on: true }); break;
       case 'kalLoad': if (S.kalSel && send({ t: 'kalLoad', id: S.kalSel })) toast('LOADING'); break;
       case 'kalUnload': if (send({ t: 'kalLoad', id: '' })) { S.kalSel = null; go('play'); } break;
       case 'gigLock': send({ t: 'gigLock', on: t.checked }); break;
@@ -2574,6 +2605,7 @@ var KS = (function () {
 
   // Android back button: step back through the screens, false when already on Play
   function back() {
+    if (S.konOn && window.KON) return KON.back();
     if (S.sel) { S.sel = null; sheetEl.hidden = true; render(true); return true; }
     if (S.save) { saveClose(); return true; }
     if (S.guide) { S.guide = false; sheetEl.hidden = true; return true; }

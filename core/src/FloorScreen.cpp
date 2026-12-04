@@ -575,6 +575,35 @@ struct Renderer::Impl
         }
     }
 
+    // Konsole (0.7.0): A to D as four tiles, the scene you're on (or the blocks that are on)
+    // lit amber and teal, Konsole's lane colours; the preset along the top
+    void konsole (const View& v)
+    {
+        const Col amber = hex (0xF2A33A), teal = hex (0x45CDB0);
+        const float tagEnd = tag ("KONSOLE", amber, kDark);
+        textAt (v.konMode == 0 ? "SCENES" : "STOMP", 616, 40, 22, kMute, 0.1f, true, 0, 160, 12);
+        textAt (v.konPreset, tagEnd + 16, 40, 22, kCream, 0.04f, false, 0, 616 - tagEnd - 196, 12);
+        const char* letters[4] = { "A", "B", "C", "D" };
+        const float bw = (592 - 24) / 4.0f, top = 76, h = 300;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float x = 24 + i * (bw + 8);
+            const bool lit = v.konMode == 0 ? i == v.konScene : v.konOn[(size_t) i];
+            const Col c = v.konMode == 0 ? amber : teal;
+            roundRect (x, top, bw, h, lit ? c : kOff, 10);
+            roundRect (x + 3, top + 3, bw - 6, h - 6, kCard, 8);
+            textCentred (letters[i], x, top + 14, bw, 70, 54, lit ? c : kMute);
+            const std::string& name = v.konNames[(size_t) i];
+            textCentred (name.empty() ? "-" : name, x - 4, top + 120, bw + 8, 80, 32, lit ? kCream : kOffText, 0.03f, 14);
+        }
+        if (v.konHold)
+        {
+            roundRect (24, 388, 592, 70, v.blink ? teal : kTealDim, 10);
+            textCentred ("HOLD", 24, 388, 592, 70, 52, kDark, 0.1f, 24);
+        }
+        else textAt ("HOLD D: HOLD   A+B: TAP   C+D: " + std::string (v.konMode == 0 ? "STOMP" : "SCENES"), 24, 414, 24, kMute, 0.06f, false, 0, 592, 14);
+    }
+
     void kaleidoscope (const View& v)
     {
         const Col c = hex (v.kalColour);
@@ -646,6 +675,7 @@ void Renderer::draw (const View& v, Picture& out)
         case Screen::Alert:  impl->alert (v); break;
         case Screen::Kuddle: impl->kuddle (v); break;
         case Screen::Kaleidoscope: impl->kaleidoscope (v); break;
+        case Screen::Konsole: impl->konsole (v); break;
         case Screen::TapTempo: impl->tapTempo (v); break;
     }
     const bool barOk = v.screen != Screen::Splash && v.screen != Screen::Alert && v.screen != Screen::Tuner;

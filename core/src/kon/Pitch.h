@@ -1,14 +1,14 @@
 #pragma once
-// Kosmos pitch: Sub octave, Octave up, Whammy, Detune.
+// Konsole pitch: Sub octave, Octave up, Whammy, Detune.
 //
 // The shifter under them reads a delay line with two heads, half a window apart, and sizes
 // its window to a whole, even number of the note's cycles (the Divebomb lesson), so the two
 // heads always land in step: no warble or grain flutter on a held note, and steady sines
 // stay steady. The window only changes when a head wraps, so it never jumps.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 // the note's period, from a quarter-rate copy, about 85 times a second
 class PeriodFinder
@@ -290,4 +290,4 @@ private:
     Shifter a, b;
     Delay da, db;
 };
-} // namespace ks::kos
+} // namespace ks::kon

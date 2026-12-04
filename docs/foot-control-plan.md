@@ -92,4 +92,20 @@ The pedal is Melt: heel open and clear, towards the toe the mute closes in, the 
 
 ## Kaleidoscope (0.5.0)
 
-With no pedal loaded the floor picks one: tap A and B to look through the list, tap D to load the one showing, hold C for the tuner, and hold A and B for a second to go back to Keystone. Once a pedal is loaded the footswitches and expression pedal are all its own, exactly as in Ableton. Keystone still hears a learnt A + B combo (the Chocolate Plus's E), so holding it a second always gets you back.
+With no pedal loaded the floor picks one: tap A and B to look through the list, tap D to load the one showing, hold C for the tuner, and hold A and B for a second to go on to Konsole. Once a pedal is loaded the footswitches and expression pedal are all its own, exactly as in Ableton. Keystone still hears a learnt A + B combo (the Chocolate Plus's E), so holding it a second always moves you on.
+
+## Konsole (0.7.0)
+
+The guitar rig. Hold A and B for a second in Kaleidoscope to get here, and again to go round to Keystone. Konsole has four scenes per preset (Scenes mode) or switches its blocks one by one (Stomp mode).
+
+| Switch | Tap | Hold |
+|---|---|---|
+| A | Scene A, or in Stomp mode the block on A | Previous preset |
+| B | Scene B, or the block on B | Next preset |
+| C | Scene C, or the block on C | Tuner |
+| D | Scene D, or the block on D | Hold: delays repeat forever, Freeze holds, while your foot is down |
+| A + B | Tap tempo (then tap B on the beat) | Held a second: round to Keystone |
+| C + D | Scenes or Stomp mode | |
+
+Tapping the scene you're already on, after changing it from the phone, puts it back as saved. Scenes glide over the time set for each one. The expression pedal does what the preset sets it to: the Lane A and B blend by default, or any block's control, and a Wah or Whammy block in the rig always follows it too.
+

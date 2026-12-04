@@ -1,11 +1,11 @@
-#include "Kosmos.h"
+#include "Konsole.h"
 
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <thread>
 
-namespace ks::kos
+namespace ks::kon
 {
 namespace
 {
@@ -23,7 +23,7 @@ uint32_t hashSeed (const std::string& s)
 // values), movement, expression, on and off (click-free, tails ring out), sleep, and the
 // CPU it really costs.
 // ---------------------------------------------------------------------------------------
-struct Kosmos::Slot
+struct Konsole::Slot
 {
     std::string uid, type;
     const BlockDef* def = nullptr;
@@ -69,7 +69,7 @@ struct Kosmos::Slot
     }
 };
 
-struct Kosmos::Graph
+struct Konsole::Graph
 {
     uint64_t gen = 0;
     std::vector<Slot*> sec[4];
@@ -77,7 +77,7 @@ struct Kosmos::Graph
     bool lanes = false;           // either lane has a block: otherwise one straight path
 };
 
-struct Kosmos::Audio
+struct Konsole::Audio
 {
     std::vector<float> a, b, tmp, key;
     LR4 split;
@@ -97,16 +97,16 @@ struct Kosmos::Audio
     float pkA = 0, pkB = 0;
 };
 
-Kosmos::Kosmos() : au (std::make_unique<Audio>()) {}
+Konsole::Konsole() : au (std::make_unique<Audio>()) {}
 
-Kosmos::~Kosmos()
+Konsole::~Konsole()
 {
     delete pending.exchange (nullptr);
     delete retired.exchange (nullptr);
     delete current;
 }
 
-void Kosmos::prepare (double sampleRate, int maxBlock_)
+void Konsole::prepare (double sampleRate, int maxBlock_)
 {
     std::lock_guard<std::mutex> l (ctl);
     sr = sampleRate;
@@ -130,7 +130,7 @@ void Kosmos::prepare (double sampleRate, int maxBlock_)
     reset();
 }
 
-void Kosmos::reset()
+void Konsole::reset()
 {
     auto& d = *au;
     d.split.reset();
@@ -145,13 +145,13 @@ void Kosmos::reset()
 // ---------------------------------------------------------------------------------------
 // control thread
 // ---------------------------------------------------------------------------------------
-void Kosmos::offer (Graph* g)
+void Konsole::offer (Graph* g)
 {
     // the audio thread takes it on its next block; a graph it never saw is simply replaced
     if (Graph* old = pending.exchange (g)) delete old;
 }
 
-void Kosmos::collect()
+void Konsole::collect()
 {
     delete retired.exchange (nullptr);
     const uint64_t applied = appliedGen.load();
@@ -162,7 +162,7 @@ void Kosmos::collect()
     }
 }
 
-void Kosmos::idle()
+void Konsole::idle()
 {
     std::lock_guard<std::mutex> l (ctl);
     collect();
@@ -170,7 +170,7 @@ void Kosmos::idle()
     for (auto& [g, s] : doomed) s->blk->idle();
 }
 
-void Kosmos::apply (const RigSpec& spec)
+void Konsole::apply (const RigSpec& spec)
 {
     std::lock_guard<std::mutex> l (ctl);
     collect();
@@ -232,7 +232,7 @@ void Kosmos::apply (const RigSpec& spec)
     offer (graph);
 }
 
-void Kosmos::setValue (const std::string& uid, int param, float value, float glideSec)
+void Konsole::setValue (const std::string& uid, int param, float value, float glideSec)
 {
     std::lock_guard<std::mutex> l (ctl);
     auto it = slots.find (uid);
@@ -244,7 +244,7 @@ void Kosmos::setValue (const std::string& uid, int param, float value, float gli
     s.seq.fetch_add (1);
 }
 
-void Kosmos::setOn (const std::string& uid, bool on, float afterSec)
+void Konsole::setOn (const std::string& uid, bool on, float afterSec)
 {
     std::lock_guard<std::mutex> l (ctl);
     auto it = slots.find (uid);
@@ -254,7 +254,7 @@ void Kosmos::setOn (const std::string& uid, bool on, float afterSec)
     it->second->onSeq.fetch_add (1);
 }
 
-void Kosmos::setMove (const std::string& uid, int param, const Move& m)
+void Konsole::setMove (const std::string& uid, int param, const Move& m)
 {
     std::lock_guard<std::mutex> l (ctl);
     auto it = slots.find (uid);
@@ -266,18 +266,18 @@ void Kosmos::setMove (const std::string& uid, int param, const Move& m)
     s.mSeq.fetch_add (1);
 }
 
-void Kosmos::restartMoves() { moveEpoch.fetch_add (1); }
+void Konsole::restartMoves() { moveEpoch.fetch_add (1); }
 
-void Kosmos::setSplit (int mode, float hz, bool flip)
+void Konsole::setSplit (int mode, float hz, bool flip)
 {
     splitMode.store (std::clamp (mode, 0, 2));
     splitHz.store (clampf (hz, 80.0f, 2000.0f));
     flipB.store (flip);
 }
 
-void Kosmos::setBlend (float laneA, float glideSec) { blendGlide.store (std::max (0.0f, glideSec)); blendTarget.store (clampf (laneA, 0.0f, 1.0f)); }
+void Konsole::setBlend (float laneA, float glideSec) { blendGlide.store (std::max (0.0f, glideSec)); blendTarget.store (clampf (laneA, 0.0f, 1.0f)); }
 
-void Kosmos::setExpression (bool blend, const std::string& uid, int param, float lo, float hi)
+void Konsole::setExpression (bool blend, const std::string& uid, int param, float lo, float hi)
 {
     std::lock_guard<std::mutex> l (ctl);
     exprBlend.store (blend);
@@ -288,26 +288,26 @@ void Kosmos::setExpression (bool blend, const std::string& uid, int param, float
     }
 }
 
-void Kosmos::setLevels (float inputDb, float outputDb) { inDb.store (clampf (inputDb, -24.0f, 24.0f)); outDb.store (clampf (outputDb, -40.0f, 12.0f)); }
-void Kosmos::setTempo (double bpm) { bpmNow.store (std::clamp (bpm, 30.0, 300.0)); }
-void Kosmos::resetBeat() { beatReset.store (true); }
+void Konsole::setLevels (float inputDb, float outputDb) { inDb.store (clampf (inputDb, -24.0f, 24.0f)); outDb.store (clampf (outputDb, -40.0f, 12.0f)); }
+void Konsole::setTempo (double bpm) { bpmNow.store (std::clamp (bpm, 30.0, 300.0)); }
+void Konsole::resetBeat() { beatReset.store (true); }
 
-void Kosmos::setExpr (float pos01)
+void Konsole::setExpr (float pos01)
 {
     const float prev = exprPos.exchange (clampf (pos01, 0.0f, 1.0f));
     if (std::fabs (prev - pos01) > 0.004f) exprMovedAt.store (nowSec());
 }
 
-Block* Kosmos::block (const std::string& uid)
+Block* Konsole::block (const std::string& uid)
 {
     std::lock_guard<std::mutex> l (ctl);
     auto it = slots.find (uid);
     return it == slots.end() ? nullptr : it->second->blk.get();
 }
 
-std::vector<BlockCost> Kosmos::costs() const
+std::vector<BlockCost> Konsole::costs() const
 {
-    auto& self = const_cast<Kosmos&> (*this);
+    auto& self = const_cast<Konsole&> (*this);
     std::lock_guard<std::mutex> l (self.ctl);
     std::vector<BlockCost> out;
     for (const auto& [uid, s] : slots)
@@ -315,7 +315,7 @@ std::vector<BlockCost> Kosmos::costs() const
     return out;
 }
 
-float Kosmos::totalCost() const
+float Konsole::totalCost() const
 {
     float t = 0;
     for (const auto& c : costs()) if (! c.asleep) t += c.pct;
@@ -335,7 +335,7 @@ float rampShape (float p, int shape)
     return p;
 }
 
-void runSlot (Kosmos::Slot& s, float* io, int n, const Ctx& c0, uint32_t epoch, float playLevel, double sr)
+void runSlot (Konsole::Slot& s, float* io, int n, const Ctx& c0, uint32_t epoch, float playLevel, double sr)
 {
     // ---- controls: scene glides ----
     const uint32_t sq = s.seq.load (std::memory_order_acquire);
@@ -490,7 +490,7 @@ void runSlot (Kosmos::Slot& s, float* io, int n, const Ctx& c0, uint32_t epoch, 
 }
 } // namespace
 
-void Kosmos::process (const float* in, float* out, int numSamples)
+void Konsole::process (const float* in, float* out, int numSamples)
 {
     // take a new layout if one is waiting (and the last one has been collected)
     if (retired.load (std::memory_order_acquire) == nullptr)
@@ -615,4 +615,4 @@ void Kosmos::process (const float* in, float* out, int numSamples)
         }
     }
 }
-} // namespace ks::kos
+} // namespace ks::kon

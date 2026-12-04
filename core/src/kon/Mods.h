@@ -1,9 +1,9 @@
 #pragma once
-// Kosmos modulation: Chorus, Vibe, Phaser, Tremolo, Vibrato, Flanger, Rotary.
+// Konsole modulation: Chorus, Vibe, Phaser, Tremolo, Vibrato, Flanger, Rotary.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 // the tempo divisions a synced control can pick, in beats
 inline const char* kSyncChoices = "Free|1/2|1/4|Dotted 1/8|1/8|1/8 triplet|1/16";
@@ -378,4 +378,4 @@ private:
     Delay horn, drum;
     LR4 xo;
 };
-} // namespace ks::kos
+} // namespace ks::kon

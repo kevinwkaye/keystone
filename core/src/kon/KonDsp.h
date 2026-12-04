@@ -1,5 +1,5 @@
 #pragma once
-// Kosmos (0.7.0): the DSP toolkit every Kosmos block is built from.
+// Konsole (0.7.0): the DSP toolkit every Konsole block is built from.
 //
 // Everything here is header-only, allocation-free once prepared, and safe on the audio
 // thread. The building blocks a boutique pedal needs and a cheap one skips:
@@ -18,7 +18,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace ks::kos
+namespace ks::kon
 {
 constexpr float kPi = 3.14159265358979f;
 constexpr double kPiD = 3.14159265358979323846;
@@ -526,4 +526,4 @@ inline float loopSat (float x)
 
 // exponential map of a 0..1 control onto lo..hi (frequencies, times)
 inline float expMap (float t, float lo, float hi) { return lo * std::pow (hi / lo, clampf (t, 0.0f, 1.0f)); }
-} // namespace ks::kos
+} // namespace ks::kon

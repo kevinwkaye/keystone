@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Keystone VERSION 0.6.29 LANGUAGES C CXX)
+project(Keystone VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,8 +51,9 @@ add_library(keystone_core STATIC
     core/src/Analysis.cpp
     core/src/Controller.cpp
     core/src/Recorder.cpp
-    core/src/kos/Kosmos.cpp
-    core/src/kos/Catalogue.cpp)
+    core/src/kon/Konsole.cpp
+    core/src/kon/Catalogue.cpp
+    core/src/kon/KonsoleRig.cpp)
 # the version every part reports (Controller::kVersion) comes from project() above
 target_compile_definitions(keystone_core PUBLIC KEYSTONE_VERSION="${PROJECT_VERSION}")
 target_include_directories(keystone_core PUBLIC core/include PRIVATE core/src kuddle/engine)
@@ -130,10 +131,13 @@ if(KEYSTONE_BUILD_TESTS)
     target_include_directories(floor_preview PRIVATE core/third_party core/include)
     target_link_libraries(keystone_tests PRIVATE keystone_core)
     target_include_directories(keystone_tests PRIVATE core/src)
-    # Kosmos (0.7.0): every block through the checklist, the grid, CPU, renders
-    add_executable(kosmos_tests core/tests/KosmosTests.cpp)
-    target_link_libraries(kosmos_tests PRIVATE keystone_core)
-    target_include_directories(kosmos_tests PRIVATE core/src)
+    # Konsole (0.7.0): every block through the checklist, the grid, CPU, renders
+    add_executable(konsole_tests core/tests/KonsoleTests.cpp)
+    target_link_libraries(konsole_tests PRIVATE keystone_core)
+    target_include_directories(konsole_tests PRIVATE core/src)
+    if(KEYSTONE_WITH_NAM)
+        target_include_directories(konsole_tests SYSTEM PRIVATE ${NAM_DIR} ${EIGEN_DIR} ${NAM_DIR}/Dependencies/nlohmann)
+    endif()
     # Speckle in Keystone against the plugin as Kaleidoscope hosts it
     add_executable(speckle_null tools/speckle_null.cpp)
     target_link_libraries(speckle_null PRIVATE keystone_core)

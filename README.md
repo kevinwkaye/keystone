@@ -16,13 +16,13 @@ Bass in, split by a phase-matched crossover (100 Hz by default):
 - **Bloom**: one expression sweep brings in Speckle, then pushes the delay and reverb, with a limiter in every feedback loop.
 - **Output**: mono, output iron, level, limiter, Amp or PA voicing.
 
-Kuddle, a second rig for home, and Kaleidoscope, fourteen of Kevin's pedal plugins hosted one at a time, share the same app.
+Kuddle, a second rig for home, Kaleidoscope, fourteen of Kevin's pedal plugins hosted one at a time, and Konsole, a two-lane guitar multi-effects rig with 45 blocks and NAM captures, share the same app.
 
 ## Layout
 
 | Folder | What's in it |
 |---|---|
-| `core/` | The portable engine and controller in plain C++20: every effect, the setlist, footswitch jobs, the recorder and the phone protocol. `core/src/spk` and `core/src/bit` are Speckle and Bitrot as in their plugins, kept identical so they null against them. `core/tests` holds the render tests, the sound bench and the CPU benchmark. |
+| `core/` | The portable engine and controller in plain C++20: every effect, the setlist, footswitch jobs, the recorder and the phone protocol. `core/src/spk` and `core/src/bit` are Speckle and Bitrot as in their plugins, kept identical so they null against them. `core/src/kon` is Konsole: its DSP toolkit, blocks, engine and presets. `core/tests` holds the render tests, the sound bench and the CPU benchmark. |
 | `app/` | The headless app (JUCE): ALSA on the Pi or WASAPI and ASIO on the laptop, direct MIDI footswitches, the phone link, the projector, the service button, Send report and Kaleidoscope's plugin host. |
 | `pi/` | Everything the Pi needs: the systemd services, the A/B slot updater, Keystone's own Wi-Fi, the power and maintenance helpers, and the image builder. |
 | `android/` | The phone controller (`app`, a web page in a small Android shell) and the Wear OS watch controller (`watch`). |

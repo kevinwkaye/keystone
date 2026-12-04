@@ -1,0 +1,787 @@
+#include "KonsoleRig.h"
+#include "Amps.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+
+namespace ks::kon
+{
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace
+{
+double now() { return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+int paramIndex (const BlockDef& d, const std::string& id)
+{
+    for (size_t i = 0; i < d.params.size(); ++i) if (id == d.params[i].id) return (int) i;
+    return -1;
+}
+
+// a block for a preset: defaults, then the named controls set
+json blk (const std::string& uid, const std::string& type, int sec, std::initializer_list<std::pair<const char*, float>> set = {}, bool on = true)
+{
+    const auto* d = findDef (type);
+    json v = json::array();
+    for (const auto& p : d->params) v.push_back (p.def);
+    for (const auto& [id, val] : set) { const int i = paramIndex (*d, id); if (i >= 0) v[(size_t) i] = val; }
+    return { { "uid", uid }, { "type", type }, { "sec", sec }, { "on", on }, { "v", v } };
+}
+
+json mkScene (const std::string& name, json on = json::object(), json v = json::object(), json blend = nullptr)
+{
+    return { { "name", name }, { "on", on }, { "v", v }, { "blend", blend } };
+}
+
+std::string upper (std::string s) { for (auto& c : s) c = (char) std::toupper ((unsigned char) c); return s; }
+} // namespace
+
+// ---------------------------------------------------------------------------------------
+// the presets Konsole starts with: both of Kevin's worlds
+// ---------------------------------------------------------------------------------------
+json KonsoleRig::factory()
+{
+    json presets = json::array();
+    // Wall of Light: post rock to post metal. Lane A the wall, Lane B the clean shimmer.
+    {
+        json p;
+        p["name"] = "Wall of Light"; p["bpm"] = 100; p["mode"] = 0; p["glide"] = 4; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.35; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "blend" } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -62 } }),
+            blk ("muff", "muff", LaneA, { { "sustain", 0.7f }, { "tone", 0.45f }, { "tight", 1 } }),
+            blk ("ampA", "amp", LaneA, { { "voice", 2 }, { "gain", 0.35f }, { "mid", 0.45f } }),
+            blk ("cabA", "cab", LaneA, { { "size", 2 }, { "bright", 0.4f } }),
+            blk ("ampB", "amp", LaneB, { { "voice", 0 }, { "gain", 0.4f }, { "treble", 0.65f } }),
+            blk ("cabB", "cab", LaneB, { { "size", 1 }, { "bright", 0.6f } }),
+            blk ("trem", "trem", LaneB, { { "depth", 0.5f }, { "sync", 4 } }, false),
+            blk ("dig", "digital", Post, { { "sync", 3 }, { "mix", 0.3f }, { "feedback", 0.4f } }),
+            blk ("hall", "hall", Post, { { "decay", 5.5f }, { "mix", 0.3f } }),
+            blk ("frz", "freeze", Post) });
+        const int dm = 1;   // digital's mix index
+        (void) dm;
+        p["scenes"] = json::array ({
+            mkScene ("Drift", { { "muff", false } }, { { "hall", { { "3", 0.35 } } } }, 0.1),
+            mkScene ("Swell", { { "muff", false }, { "trem", true } }, { { "dig", { { "2", 0.42 } } }, { "hall", { { "3", 0.45 } } } }, 0.2),
+            mkScene ("Wall", json::object(), json::object(), 0.7),
+            mkScene ("Collapse", json::object(), { { "hall", { { "0", 12.0 }, { "3", 0.55 } } }, { "dig", { { "1", 0.75 } } } }, 0.85) });
+        p["stomp"] = { "muff", "trem", "dig", "frz" };
+        presets.push_back (p);
+    }
+    // Drift: lush psych. One path, clean amp, vibe and tape, a spring.
+    {
+        json p;
+        p["name"] = "Drift"; p["bpm"] = 92; p["mode"] = 0; p["glide"] = 2; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "tape" }, { "i", 1 }, { "lo", 0.15 }, { "hi", 0.95 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.4f } }),
+            blk ("face", "face", Pre, { { "fuzz", 0.6f } }, false),
+            blk ("amp", "amp", Pre, { { "voice", 0 }, { "gain", 0.45f }, { "bass", 0.45f }, { "treble", 0.6f } }),
+            blk ("cab", "cab", Pre, { { "size", 0 }, { "bright", 0.5f } }),
+            blk ("vibe", "vibe", Post, { { "speed", 1.8f }, { "intensity", 0.75f } }),
+            blk ("tape", "tape", Post, { { "time", 380 }, { "mix", 0.28f }, { "wow", 0.35f } }),
+            blk ("spring", "spring", Post, { { "mix", 0.3f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Noodle", { { "vibe", false } }),
+            mkScene ("Wobble"),
+            mkScene ("Echoes", json::object(), { { "tape", { { "1", 0.62 }, { "2", 0.42 } } } }),
+            mkScene ("Lead", { { "face", true } }, { { "tape", { { "2", 0.3 } } } }) });
+        p["stomp"] = { "face", "vibe", "tape", "spring" };
+        presets.push_back (p);
+    }
+    // Glass: warbly, Eastern-tinged cleans
+    {
+        json p;
+        p["name"] = "Glass"; p["bpm"] = 104; p["mode"] = 1; p["glide"] = 1; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "chorus" }, { "i", 2 }, { "lo", 0.0 }, { "hi", 1.0 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre),
+            blk ("amp", "amp", Pre, { { "voice", 0 }, { "gain", 0.5f }, { "mid", 0.6f } }),
+            blk ("cab", "cab", Pre, { { "size", 1 } }),
+            blk ("vib", "vibrato", Post, { { "rate", 5.2f }, { "depth", 0.25f }, { "wow", 0.5f } }),
+            blk ("chorus", "chorus", Post, {}, false),
+            blk ("ana", "analog", Post, { { "time", 290 }, { "mix", 0.3f } }),
+            blk ("plate", "plate", Post) });
+        p["scenes"] = json::array ({ mkScene ("One"), mkScene ("Two"), mkScene ("Three"), mkScene ("Four") });
+        p["stomp"] = { "vib", "chorus", "ana", "plate" };
+        presets.push_back (p);
+    }
+    // Collapse: swells into shimmer and cloud
+    {
+        json p;
+        p["name"] = "Collapse"; p["bpm"] = 70; p["mode"] = 0; p["glide"] = 8; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "cloud" }, { "i", 3 }, { "lo", 0.2 }, { "hi", 0.9 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("swell", "swell", Pre),
+            blk ("amp", "amp", Pre, { { "voice", 0 }, { "gain", 0.35f } }), blk ("cab", "cab", Pre, { { "size", 1 }, { "bright", 0.35f } }),
+            blk ("det", "detune", Post),
+            blk ("shim", "shimmer", Post, { { "mix", 0.3f } }),
+            blk ("cloud", "cloud", Post),
+            blk ("frz", "freeze", Post) });
+        p["scenes"] = json::array ({
+            mkScene ("Breathe", { { "shim", false } }),
+            mkScene ("Rise", json::object(), { { "shim", { { "1", 0.35 } } } }),
+            mkScene ("Bloom", json::object(), { { "shim", { { "1", 0.7 }, { "4", 0.45 } } } }),
+            mkScene ("Dissolve", { { "swell", false } }, { { "cloud", { { "0", 25.0 }, { "3", 0.7 } } } }) });
+        p["stomp"] = { "swell", "det", "shim", "frz" };
+        presets.push_back (p);
+    }
+    return json { { "v", 1 }, { "presets", presets }, { "current", 0 }, { "learnt", json::object() }, { "interfaceDbu", 6.0 } };
+}
+
+// ---------------------------------------------------------------------------------------
+KonsoleRig::KonsoleRig (Konsole& e, std::string data, std::string caps) : eng (e), dataDir (std::move (data)), capturesDir (std::move (caps)) {}
+
+json& KonsoleRig::preset() { return doc["presets"][(size_t) current]; }
+const json& KonsoleRig::preset() const { return doc["presets"][(size_t) current]; }
+
+void KonsoleRig::load()
+{
+    doc = json();
+    std::ifstream f (fs::path (dataDir) / "konsole.json");
+    if (f) doc = json::parse (f, nullptr, false);
+    if (! doc.is_object() || ! doc.contains ("presets") || ! doc["presets"].is_array() || doc["presets"].empty()) doc = factory();
+    if (! doc.contains ("learnt") || ! doc["learnt"].is_object()) doc["learnt"] = json::object();
+    interfaceDbu().store (doc.value ("interfaceDbu", 6.0f));
+    current = std::clamp (doc.value ("current", 0), 0, (int) doc["presets"].size() - 1);
+    // the working copy, if it was being edited when Konsole last stopped
+    if (doc.contains ("working") && doc["working"].is_object() && doc.value ("workingOf", -1) == current)
+    {
+        preset() = doc["working"];
+        edited = true;
+    }
+    scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
+    applyPreset (false);
+}
+
+void KonsoleRig::save() const
+{
+    std::error_code ec;
+    fs::create_directories (dataDir, ec);
+    const auto p = fs::path (dataDir) / "konsole.json";
+    const auto tmp = fs::path (dataDir) / "konsole.json.tmp";
+    { std::ofstream f (tmp); f << doc.dump (1); }
+    fs::rename (tmp, p, ec);
+}
+
+void KonsoleRig::saveWorking()
+{
+    doc["working"] = preset();
+    doc["workingOf"] = current;
+    save();
+    lastWorkSave = now();
+}
+
+void KonsoleRig::activate (bool on)
+{
+    up = on;
+    eng.setHold (false);
+    holding = false;
+    disarmTap();
+    if (on) { applyPreset (true); applyScene (scene, false); }
+}
+
+// ---------------------------------------------------------------------------------------
+float KonsoleRig::valueIn (const json& b, int i, int s) const
+{
+    const auto& sc = preset()["scenes"][(size_t) s];
+    const std::string uid = b["uid"];
+    if (sc.contains ("v") && sc["v"].contains (uid))
+    {
+        const auto& o = sc["v"][uid];
+        const auto key = std::to_string (i);
+        if (o.contains (key)) return o[key].get<float>();
+    }
+    return b["v"][(size_t) i].get<float>();
+}
+
+bool KonsoleRig::onIn (const json& b, int s) const
+{
+    const auto& sc = preset()["scenes"][(size_t) s];
+    const std::string uid = b["uid"];
+    if (sc.contains ("on") && sc["on"].contains (uid)) return sc["on"][uid].get<bool>();
+    return b.value ("on", true);
+}
+
+RigSpec KonsoleRig::specFor (int s) const
+{
+    const auto& p = preset();
+    RigSpec r;
+    for (const auto& b : p["blocks"])
+    {
+        BlockSpec bs;
+        bs.uid = b["uid"]; bs.type = b["type"]; bs.section = b.value ("sec", 0); bs.on = onIn (b, s);
+        const auto* d = findDef (bs.type);
+        if (d == nullptr) continue;
+        for (size_t i = 0; i < d->params.size() && i < (size_t) kMaxParams; ++i)
+            bs.v[i] = i < b["v"].size() ? valueIn (b, (int) i, s) : d->params[i].def;
+        if (b.contains ("mv"))
+            for (auto it = b["mv"].begin(); it != b["mv"].end(); ++it)
+            {
+                const int i = std::stoi (it.key());
+                if (i < 0 || i >= kMaxParams) continue;
+                const auto& m = it.value();
+                bs.moves[(size_t) i] = Move { m.value ("k", 0), m.value ("a", 0.0f), m.value ("b", 1.0f), m.value ("bars", 4.0f), m.value ("shape", 0), m.value ("mode", 0) };
+            }
+        r.blocks.push_back (bs);
+    }
+    r.splitMode = p["split"].value ("mode", 0);
+    r.splitHz = p["split"].value ("hz", 250.0f);
+    r.flipB = p["split"].value ("flip", false);
+    const auto& sc = p["scenes"][(size_t) s];
+    r.blend = sc.contains ("blend") && sc["blend"].is_number() ? sc["blend"].get<float>() : p.value ("blend", 0.5f);
+    const auto& ex = p["expr"];
+    r.exprBlend = ex.value ("to", std::string ("blend")) == "blend";
+    if (ex.value ("to", std::string()) == "block") { r.exprUid = ex.value ("uid", std::string()); r.exprParam = ex.value ("i", -1); r.exprLo = ex.value ("lo", 0.0f); r.exprHi = ex.value ("hi", 1.0f); }
+    r.inputDb = p.value ("in", 0.0f);
+    r.outputDb = p.value ("out", 0.0f);
+    return r;
+}
+
+void KonsoleRig::applyPreset (bool caps)
+{
+    auto& p = preset();
+    if (! p.contains ("scenes") || ! p["scenes"].is_array()) p["scenes"] = json::array();
+    while (p["scenes"].size() < (size_t) kScenes) p["scenes"].push_back (mkScene ("Scene " + std::to_string (p["scenes"].size() + 1)));
+    if (! p.contains ("stomp") || ! p["stomp"].is_array()) p["stomp"] = json::array ({ "", "", "", "" });
+    if (! p.contains ("expr") || ! p["expr"].is_object()) p["expr"] = { { "to", "blend" } };
+    if (! p.contains ("split") || ! p["split"].is_object()) p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+    eng.apply (specFor (scene));
+    eng.setTempo (p.value ("bpm", 120.0));
+    eng.resetBeat();
+    if (caps && up) loadCaptures();
+}
+
+void KonsoleRig::loadCaptures()
+{
+    for (const auto& b : preset()["blocks"])
+    {
+        if (b.value ("type", std::string()) != "nam") continue;
+        const std::string file = b.value ("cap", std::string());
+        auto* nb = dynamic_cast<NamAmp*> (eng.block (b["uid"]));
+        if (nb == nullptr) continue;
+        if (file.empty()) { if (! nb->file().empty()) nb->unload(); continue; }
+        const auto path = (fs::path (capturesDir) / file).string();
+        if (nb->file() == path) continue;
+        std::string err;
+        if (! nb->load (path, err) && toast) toast (upper (err));
+    }
+}
+
+void KonsoleRig::applyScene (int i, bool glide)
+{
+    scene = std::clamp (i, 0, kScenes - 1);
+    auto& p = preset();
+    p["scene"] = scene;
+    const double bpm = p.value ("bpm", 120.0);
+    const float sec = glide ? (float) (p.value ("glide", 4.0) * 4.0 * 60.0 / bpm) : 0.0f;
+    for (const auto& b : p["blocks"])
+    {
+        const auto* d = findDef (b["type"]);
+        if (d == nullptr) continue;
+        const std::string uid = b["uid"];
+        for (size_t k = 0; k < d->params.size(); ++k)
+            eng.setValue (uid, (int) k, valueIn (b, (int) k, scene), d->params[k].kind == PKind::Flip ? sec : 0.0f);
+        const bool on = onIn (b, scene);
+        eng.setOn (uid, on, on ? 0.0f : sec);
+    }
+    const auto& sc = p["scenes"][(size_t) scene];
+    eng.setBlend (sc.contains ("blend") && sc["blend"].is_number() ? sc["blend"].get<float>() : p.value ("blend", 0.5f), sec);
+    eng.restartMoves();
+    if (mark) mark ("Konsole scene: " + sc.value ("name", std::string()));
+}
+
+// ---------------------------------------------------------------------------------------
+// footswitches
+// ---------------------------------------------------------------------------------------
+void KonsoleRig::tapSwitch (int sw)
+{
+    if (sw < 0 || sw > 3) return;
+    auto& p = preset();
+    if (tapping && sw == 1) { tap (now()); return; }
+    if (tapping) disarmTap();
+    if (p.value ("mode", 0) == 0)
+    {
+        if (sw == scene && edited)
+        {
+            // the scene you're on, tapped again: back to the preset as saved
+            preset() = doc["presets"][(size_t) current];
+            if (doc.contains ("working")) { doc.erase ("working"); doc.erase ("workingOf"); }
+            edited = false;
+            applyPreset (true);
+            applyScene (sw, false);
+            if (toast) toast ("BACK TO SAVED");
+            save();
+            return;
+        }
+        applyScene (sw, true);
+        if (toast) toast (upper (p["scenes"][(size_t) scene].value ("name", std::string ("Scene"))));
+    }
+    else
+    {
+        const std::string uid = p["stomp"][(size_t) sw].get<std::string>();
+        auto* b = findBlock (uid);
+        if (b == nullptr) { if (toast) toast ("NOTHING ON " + std::string (1, (char) ('A' + sw))); return; }
+        const bool on = ! onIn (*b, scene);
+        p["scenes"][(size_t) scene]["on"][uid] = on;
+        eng.setOn (uid, on);
+        edited = true;
+        const auto* d = findDef ((*b)["type"]);
+        if (toast) toast (upper (std::string (d ? d->name : "Block")) + (on ? " ON" : " OFF"));
+    }
+}
+
+void KonsoleRig::toggleMode()
+{
+    auto& p = preset();
+    p["mode"] = p.value ("mode", 0) == 0 ? 1 : 0;
+    edited = true;
+    if (toast) toast (p["mode"] == 0 ? "SCENES" : "STOMP");
+}
+
+void KonsoleRig::stepPreset (int dir)
+{
+    const int n = (int) doc["presets"].size();
+    if (edited) saveWorking();   // the working copy is kept, nothing is lost
+    current = ((current + dir) % n + n) % n;
+    doc["current"] = current;
+    edited = false;
+    if (doc.contains ("working")) { doc.erase ("working"); doc.erase ("workingOf"); }
+    preset() = doc["presets"][(size_t) current];
+    scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
+    applyPreset (true);
+    applyScene (scene, false);
+    save();
+    if (toast) toast (upper (preset().value ("name", std::string ("Preset"))));
+    if (mark) mark ("Konsole: " + preset().value ("name", std::string()));
+}
+
+void KonsoleRig::hold (bool on) { holding = on; eng.setHold (on); }
+
+void KonsoleRig::armTap() { tapping = true; taps.clear(); if (toast) toast ("TAP B"); }
+
+void KonsoleRig::tap (double t)
+{
+    if (! taps.empty() && t - taps.back() > 2.0) taps.clear();
+    taps.push_back (t);
+    if (taps.size() > 5) taps.erase (taps.begin());
+    if (taps.size() >= 2)
+    {
+        const double bpm = 60.0 * (double) (taps.size() - 1) / (taps.back() - taps.front());
+        if (bpm > 30 && bpm < 300)
+        {
+            preset()["bpm"] = std::round (bpm * 10.0) / 10.0;
+            eng.setTempo (bpm);
+            edited = true;
+            if (toast) toast (std::to_string ((int) std::lround (bpm)) + " BPM");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// costs and limits
+// ---------------------------------------------------------------------------------------
+float KonsoleRig::costOf (const std::string& type) const
+{
+    if (doc["learnt"].contains (type)) return doc["learnt"][type].get<float>();
+    const auto* d = findDef (type);
+    return d ? d->costPct : 2.0f;
+}
+
+float KonsoleRig::plannedCost (const std::string& extra) const
+{
+    // every block in the preset, on or not: a scene or a stomp can switch any of them on
+    float t = 0;
+    for (const auto& b : preset()["blocks"]) t += costOf (b["type"]);
+    if (! extra.empty()) t += costOf (extra);
+    return t;
+}
+
+int KonsoleRig::namCount() const
+{
+    int n = 0;
+    for (const auto& b : preset()["blocks"]) if (b["type"] == "nam") ++n;
+    return n;
+}
+
+int KonsoleRig::namLimit() const { return 3; }
+
+void KonsoleRig::learnCosts()
+{
+    for (const auto& c : eng.costs())
+    {
+        if (c.asleep || c.pct <= 0) continue;
+        float pct = c.pct;
+        if (c.type == "nam") if (auto* nb = dynamic_cast<NamAmp*> (eng.block (c.uid))) pct = std::max (pct, nb->measuredCostPct());
+        auto& l = doc["learnt"];
+        const float was = l.contains (c.type) ? l[c.type].get<float>() : pct;
+        l[c.type] = pct > was ? pct : was * 0.999f + pct * 0.001f;
+    }
+}
+
+json* KonsoleRig::findBlock (const std::string& uid)
+{
+    for (auto& b : preset()["blocks"]) if (b["uid"] == uid) return &b;
+    return nullptr;
+}
+
+std::string KonsoleRig::newUid()
+{
+    for (int i = 1;; ++i)
+    {
+        const auto u = "b" + std::to_string (i);
+        if (findBlock (u) == nullptr) return u;
+    }
+}
+
+std::vector<std::string> KonsoleRig::captureFiles() const
+{
+    std::vector<std::string> v;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator (capturesDir, ec))
+        if (e.path().extension() == ".nam") v.push_back (e.path().filename().string());
+    std::sort (v.begin(), v.end());
+    return v;
+}
+
+// ---------------------------------------------------------------------------------------
+// the phone
+// ---------------------------------------------------------------------------------------
+std::string KonsoleRig::catalogueJson() const
+{
+    json list = json::array();
+    for (const auto* d : catalogue())
+    {
+        json ps = json::array();
+        for (const auto& p : d->params)
+            ps.push_back ({ { "id", p.id }, { "label", p.label }, { "min", p.min }, { "max", p.max }, { "def", p.def }, { "unit", p.unit },
+                            { "kind", p.kind == PKind::Flip ? "flip" : p.kind == PKind::Choice ? "choice" : "toggle" },
+                            { "choices", p.choices }, { "log", p.log }, { "main", p.main } });
+        list.push_back ({ { "type", d->type }, { "name", d->name }, { "cat", categoryName (d->category) }, { "tail", d->flow == Flow::Tail },
+                          { "blurb", d->blurb }, { "from", d->inspired }, { "cost", costOf (d->type) }, { "heavy", d->heavy }, { "nam", d->nam },
+                          { "params", ps } });
+    }
+    return json { { "t", "konCatalogue" }, { "blocks", list } }.dump();
+}
+
+std::string KonsoleRig::stateJson() const
+{
+    const auto& p = preset();
+    json blocks = json::array();
+    for (const auto& b : p["blocks"])
+    {
+        const auto* d = findDef (b["type"]);
+        if (d == nullptr) continue;
+        json v = json::array();
+        json own = json::array();
+        const std::string uid = b["uid"];
+        const auto& sc = p["scenes"][(size_t) scene];
+        for (size_t i = 0; i < d->params.size(); ++i)
+        {
+            v.push_back (valueIn (b, (int) i, scene));
+            own.push_back (sc.contains ("v") && sc["v"].contains (uid) && sc["v"][uid].contains (std::to_string (i)));
+        }
+        json e { { "uid", uid }, { "type", b["type"] }, { "name", d->name }, { "sec", b.value ("sec", 0) }, { "on", onIn (b, scene) }, { "v", v }, { "sceneOwn", own } };
+        if (b.contains ("mv")) e["mv"] = b["mv"];
+        if (b.contains ("cap")) e["cap"] = b["cap"];
+        auto* self = const_cast<KonsoleRig*> (this);
+        if (auto* blk = self->eng.block (uid)) { const auto st = blk->status(); if (! st.empty()) e["status"] = st; }
+        if (d->nam) if (auto* nb = dynamic_cast<NamAmp*> (self->eng.block (uid))) e["withCab"] = nb->hasCab();
+        blocks.push_back (e);
+    }
+    json names = json::array();
+    for (const auto& q : doc["presets"]) names.push_back (q.value ("name", std::string ("Preset")));
+    json scenes = json::array();
+    for (const auto& s : p["scenes"]) scenes.push_back (s.value ("name", std::string ("Scene")));
+    return json { { "t", "konState" }, { "on", up }, { "preset", current }, { "presets", names }, { "name", p.value ("name", std::string()) },
+                  { "edited", edited }, { "mode", p.value ("mode", 0) }, { "scene", scene }, { "scenes", scenes },
+                  { "glide", p.value ("glide", 4.0) }, { "bpm", p.value ("bpm", 120.0) }, { "tapping", tapping }, { "holding", holding },
+                  { "split", p["split"] }, { "blend", p.value ("blend", 0.5) }, { "sceneBlend", p["scenes"][(size_t) scene]["blend"] },
+                  { "expr", p["expr"] }, { "stomp", p["stomp"] }, { "in", p.value ("in", 0.0) }, { "out", p.value ("out", 0.0) },
+                  { "blocks", blocks }, { "captures", captureFiles() }, { "interfaceDbu", interfaceDbu().load() },
+                  { "limits", { { "blocks", (int) p["blocks"].size() }, { "maxBlocks", kMaxBlocks }, { "nam", namCount() }, { "maxNam", namLimit() },
+                                { "planned", plannedCost() }, { "budget", kBudgetPct } } } }.dump();
+}
+
+std::string KonsoleRig::meterJson() const
+{
+    auto* self = const_cast<KonsoleRig*> (this);
+    self->learnCosts();
+    if (self->edited && now() - self->lastWorkSave > 3.0) self->saveWorking();
+    json costs = json::object();
+    for (const auto& c : eng.costs()) costs[c.uid] = { { "pct", c.asleep ? 0.0f : c.pct }, { "on", c.on } };
+    return json { { "costs", costs }, { "total", eng.totalCost() }, { "a", eng.laneAPeak() }, { "b", eng.laneBPeak() }, { "blend", eng.blendNow() }, { "bpm", eng.tempo() } }.dump();
+}
+
+KonsoleRig::Floor KonsoleRig::floor() const
+{
+    Floor f;
+    const auto& p = preset();
+    f.preset = p.value ("name", std::string());
+    f.mode = p.value ("mode", 0);
+    f.scene = scene;
+    f.bpm = p.value ("bpm", 120.0);
+    f.holding = holding;
+    f.tapping = tapping;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (f.mode == 0) f.names[(size_t) i] = p["scenes"][(size_t) i].value ("name", std::string());
+        else
+        {
+            const std::string uid = p["stomp"][(size_t) i].get<std::string>();
+            auto* self = const_cast<KonsoleRig*> (this);
+            if (auto* b = self->findBlock (uid)) { const auto* d = findDef ((*b)["type"]); f.names[(size_t) i] = d ? d->name : ""; f.on[(size_t) i] = onIn (*b, scene); }
+        }
+    }
+    return f;
+}
+
+std::string KonsoleRig::message (const json& m)
+{
+    const std::string op = m.value ("op", std::string());
+    auto& p = preset();
+    auto touched = [&] { edited = true; };
+    if (op == "state") return stateJson();
+    if (op == "catalogue") return catalogueJson();
+    if (op == "add")
+    {
+        const std::string type = m.value ("type", std::string());
+        const auto* d = findDef (type);
+        if (d == nullptr) { if (toast) toast ("NO SUCH BLOCK"); return stateJson(); }
+        if ((int) p["blocks"].size() >= kMaxBlocks) { if (toast) toast ("14 BLOCKS IS THE MOST"); return stateJson(); }
+        if (d->nam && namCount() >= namLimit()) { if (toast) toast ("NAM SPOTS FULL"); return stateJson(); }
+        if (plannedCost (type) > kBudgetPct) { if (toast) toast ("THAT WOULD OVERLOAD THE PI"); return stateJson(); }
+        const int sec = std::clamp (m.value ("sec", 0), 0, 3);
+        auto b = blk (newUid(), type, sec);
+        // after: the uid of the block it goes after; otherwise the end of its section
+        const std::string after = m.value ("after", std::string());
+        auto& bl = p["blocks"];
+        size_t at = bl.size();
+        bool placed = false;
+        if (! after.empty())
+            for (size_t i = 0; i < bl.size(); ++i) if (bl[i]["uid"] == after) { at = i + 1; placed = true; break; }
+        if (! placed)
+            for (size_t i = 0; i < bl.size(); ++i) if (bl[i].value ("sec", 0) > sec) { at = i; break; }
+        bl.insert (bl.begin() + (long) at, b);
+        touched();
+        applyPreset (true);
+        applyScene (scene, false);
+        if (mark) mark ("Konsole: added " + std::string (d->name));
+        return stateJson();
+    }
+    if (op == "remove")
+    {
+        const std::string uid = m.value ("uid", std::string());
+        auto& bl = p["blocks"];
+        for (size_t i = 0; i < bl.size(); ++i) if (bl[i]["uid"] == uid) { bl.erase (bl.begin() + (long) i); break; }
+        for (auto& s : p["scenes"]) { if (s.contains ("on")) s["on"].erase (uid); if (s.contains ("v")) s["v"].erase (uid); }
+        for (auto& s : p["stomp"]) if (s == uid) s = "";
+        if (p["expr"].value ("uid", std::string()) == uid) p["expr"] = { { "to", "blend" } };
+        touched();
+        applyPreset (true);
+        applyScene (scene, false);
+        return stateJson();
+    }
+    if (op == "move")
+    {
+        // to: section, at: index within that section
+        const std::string uid = m.value ("uid", std::string());
+        auto& bl = p["blocks"];
+        json moving;
+        for (size_t i = 0; i < bl.size(); ++i) if (bl[i]["uid"] == uid) { moving = bl[i]; bl.erase (bl.begin() + (long) i); break; }
+        if (moving.is_null()) return stateJson();
+        const int sec = std::clamp (m.value ("sec", moving.value ("sec", 0)), 0, 3);
+        moving["sec"] = sec;
+        const int at = std::max (0, m.value ("at", 999));
+        int seen = 0;
+        size_t pos = bl.size();
+        for (size_t i = 0; i < bl.size(); ++i)
+        {
+            if (bl[i].value ("sec", 0) > sec || (bl[i].value ("sec", 0) == sec && seen == at)) { pos = i; break; }
+            if (bl[i].value ("sec", 0) == sec) ++seen;
+        }
+        bl.insert (bl.begin() + (long) pos, moving);
+        touched();
+        applyPreset (false);
+        applyScene (scene, false);
+        return stateJson();
+    }
+    if (op == "set")
+    {
+        const std::string uid = m.value ("uid", std::string());
+        const int i = m.value ("i", -1);
+        auto* b = findBlock (uid);
+        const auto* d = b ? findDef ((*b)["type"]) : nullptr;
+        if (d == nullptr || i < 0 || i >= (int) d->params.size()) return {};
+        const float v = std::clamp (m.value ("v", 0.0f), d->params[(size_t) i].min, d->params[(size_t) i].max);
+        auto& sc = p["scenes"][(size_t) scene];
+        const auto key = std::to_string (i);
+        const bool own = m.value ("sceneOnly", false) || (sc.contains ("v") && sc["v"].contains (uid) && sc["v"][uid].contains (key));
+        if (own) sc["v"][uid][key] = v;
+        else (*b)["v"][(size_t) i] = v;
+        eng.setValue (uid, i, v, 0.0f);
+        touched();
+        return {};   // the phone already shows it; a full state follows on the next change of layout
+    }
+    if (op == "allScenes")
+    {
+        // a control the scene set goes back to the preset's value (this scene stops owning it)
+        const std::string uid = m.value ("uid", std::string());
+        const int i = m.value ("i", -1);
+        auto& sc = p["scenes"][(size_t) scene];
+        if (sc.contains ("v") && sc["v"].contains (uid)) sc["v"][uid].erase (std::to_string (i));
+        if (auto* b = findBlock (uid)) eng.setValue (uid, i, valueIn (*b, i, scene), 0.0f);
+        touched();
+        return stateJson();
+    }
+    if (op == "on")
+    {
+        const std::string uid = m.value ("uid", std::string());
+        auto* b = findBlock (uid);
+        if (b == nullptr) return {};
+        const bool on = m.value ("on", true);
+        // on and off belong to the scene you're on
+        p["scenes"][(size_t) scene]["on"][uid] = on;
+        eng.setOn (uid, on);
+        touched();
+        return stateJson();
+    }
+    if (op == "split")
+    {
+        p["split"] = { { "mode", std::clamp (m.value ("mode", 0), 0, 2) }, { "hz", std::clamp (m.value ("hz", 250.0f), 80.0f, 2000.0f) }, { "flip", m.value ("flip", false) } };
+        eng.setSplit (p["split"]["mode"], p["split"]["hz"], p["split"]["flip"]);
+        touched();
+        return stateJson();
+    }
+    if (op == "blend")
+    {
+        const float v = std::clamp (m.value ("v", 0.5f), 0.0f, 1.0f);
+        auto& sc = p["scenes"][(size_t) scene];
+        if (sc.contains ("blend") && sc["blend"].is_number()) sc["blend"] = v; else p["blend"] = v;
+        eng.setBlend (v, 0.02f);
+        touched();
+        return {};
+    }
+    if (op == "expr")
+    {
+        const std::string to = m.value ("to", std::string ("blend"));
+        if (to == "block") p["expr"] = { { "to", "block" }, { "uid", m.value ("uid", std::string()) }, { "i", m.value ("i", 0) }, { "lo", m.value ("lo", 0.0f) }, { "hi", m.value ("hi", 1.0f) } };
+        else p["expr"] = { { "to", to } };
+        const auto r = specFor (scene);
+        eng.setExpression (r.exprBlend, r.exprUid, r.exprParam, r.exprLo, r.exprHi);
+        touched();
+        return stateJson();
+    }
+    if (op == "scene") { applyScene (m.value ("i", 0), m.value ("glide", true)); return stateJson(); }
+    if (op == "sceneName") { const int i = std::clamp (m.value ("i", 0), 0, kScenes - 1); p["scenes"][(size_t) i]["name"] = m.value ("name", std::string()).substr (0, 24); touched(); return stateJson(); }
+    if (op == "glide") { p["glide"] = std::clamp (m.value ("bars", 4.0), 0.0, 32.0); touched(); return stateJson(); }
+    if (op == "mode") { p["mode"] = std::clamp (m.value ("m", 0), 0, 1); touched(); return stateJson(); }
+    if (op == "stomp") { const int sw = std::clamp (m.value ("sw", 0), 0, 3); p["stomp"][(size_t) sw] = m.value ("uid", std::string()); touched(); return stateJson(); }
+    if (op == "tempo") { p["bpm"] = std::clamp (m.value ("bpm", 120.0), 30.0, 300.0); eng.setTempo (p["bpm"]); touched(); return stateJson(); }
+    if (op == "tap") { tap (now()); return stateJson(); }
+    if (op == "levels") { p["in"] = std::clamp (m.value ("in", 0.0f), -24.0f, 24.0f); p["out"] = std::clamp (m.value ("out", 0.0f), -40.0f, 12.0f); eng.setLevels (p["in"], p["out"]); touched(); return stateJson(); }
+    if (op == "interface") { doc["interfaceDbu"] = std::clamp (m.value ("dbu", 6.0f), -10.0f, 24.0f); interfaceDbu().store (doc["interfaceDbu"]); save(); return stateJson(); }
+    if (op == "motion")
+    {
+        const std::string uid = m.value ("uid", std::string());
+        const int i = m.value ("i", -1);
+        auto* b = findBlock (uid);
+        if (b == nullptr || i < 0) return {};
+        const int k = m.value ("k", 0);
+        if (k == 0) { if (b->contains ("mv")) (*b)["mv"].erase (std::to_string (i)); }
+        else (*b)["mv"][std::to_string (i)] = { { "k", k }, { "a", m.value ("a", 0.0f) }, { "b", m.value ("b", 1.0f) }, { "bars", m.value ("bars", 4.0f) }, { "shape", m.value ("shape", 0) }, { "mode", m.value ("mode", 0) } };
+        eng.setMove (uid, i, Move { k, m.value ("a", 0.0f), m.value ("b", 1.0f), m.value ("bars", 4.0f), m.value ("shape", 0), m.value ("mode", 0) });
+        touched();
+        return stateJson();
+    }
+    if (op == "capture")
+    {
+        const std::string uid = m.value ("uid", std::string());
+        auto* b = findBlock (uid);
+        if (b == nullptr) return {};
+        (*b)["cap"] = m.value ("file", std::string());
+        loadCaptures();
+        // a capture with its own cab: the cab after it in the same lane switches off
+        if (auto* nb = dynamic_cast<NamAmp*> (eng.block (uid)); nb && nb->hasCab())
+        {
+            bool after = false;
+            for (auto& o : p["blocks"])
+            {
+                if (o["uid"] == uid) { after = true; continue; }
+                if (after && o.value ("sec", 0) == b->value ("sec", 0) && o["type"] == "cab")
+                {
+                    o["on"] = false;
+                    for (auto& s : p["scenes"]) if (s.contains ("on")) s["on"].erase (o["uid"].get<std::string>());
+                    eng.setOn (o["uid"], false);
+                    if (toast) toast ("CAB OFF: THE CAPTURE HAS ONE");
+                    break;
+                }
+            }
+        }
+        touched();
+        return stateJson();
+    }
+    if (op == "preset") { const int n = (int) doc["presets"].size(); stepPreset (((m.value ("i", 0) - current) % n + n) % n); return stateJson(); }
+    if (op == "save")
+    {
+        doc["presets"][(size_t) current] = p;
+        doc.erase ("working"); doc.erase ("workingOf");
+        edited = false;
+        save();
+        if (toast) toast ("SAVED");
+        return stateJson();
+    }
+    if (op == "rename") { p["name"] = m.value ("name", std::string ("Preset")).substr (0, 32); touched(); return stateJson(); }
+    if (op == "newPreset" || op == "copyPreset")
+    {
+        json q = op == "copyPreset" ? p : factory()["presets"][0];
+        if (op == "newPreset")
+        {
+            q["blocks"] = json::array ({ blk ("b1", "amp", Pre, { { "voice", 0 } }), blk ("b2", "cab", Pre), blk ("b3", "hall", Post) });
+            q["scenes"] = json::array ({ mkScene ("A"), mkScene ("B"), mkScene ("C"), mkScene ("D") });
+            q["stomp"] = { "", "", "", "" };
+            q["expr"] = { { "to", "blend" } };
+        }
+        q["name"] = m.value ("name", std::string (op == "copyPreset" ? p.value ("name", std::string()) + " copy" : "New rig")).substr (0, 32);
+        q["scene"] = 0;
+        if (edited) saveWorking();
+        doc["presets"].push_back (q);
+        current = (int) doc["presets"].size() - 1;
+        doc["current"] = current;
+        doc.erase ("working"); doc.erase ("workingOf");
+        edited = false;
+        scene = 0;
+        applyPreset (true);
+        applyScene (0, false);
+        save();
+        return stateJson();
+    }
+    if (op == "deletePreset")
+    {
+        if (doc["presets"].size() <= 1) { if (toast) toast ("KONSOLE NEEDS ONE PRESET"); return stateJson(); }
+        doc["presets"].erase (doc["presets"].begin() + current);
+        current = std::min (current, (int) doc["presets"].size() - 1);
+        doc["current"] = current;
+        doc.erase ("working"); doc.erase ("workingOf");
+        edited = false;
+        scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
+        applyPreset (true);
+        applyScene (scene, false);
+        save();
+        return stateJson();
+    }
+    return {};
+}
+} // namespace ks::kon

@@ -1,5 +1,5 @@
 #pragma once
-// Kosmos drives: Screamer, Klone, Rat, Muff, Face, Octave fuzz.
+// Konsole drives: Screamer, Klone, Rat, Muff, Face, Octave fuzz.
 //
 // Each one follows its circuit: the filtering before the clipping, the clipping itself
 // (where the diodes sit, what they are, what limits the op-amp), and the filtering after.
@@ -8,9 +8,9 @@
 // where it would in the pedal and the guitar's volume knob cleans things up as it should.
 // All of them run oversampled (4x for the overdrives, 8x for the fuzzes) with ADAA clippers.
 #include "Block.h"
-#include "KosDsp.h"
+#include "KonDsp.h"
 
-namespace ks::kos
+namespace ks::kon
 {
 namespace drv
 {
@@ -402,4 +402,4 @@ private:
     AdaaTanh clipA;
     DiodePair clipB;
 };
-} // namespace ks::kos
+} // namespace ks::kon

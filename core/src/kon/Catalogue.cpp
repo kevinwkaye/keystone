@@ -1,4 +1,4 @@
-// Kosmos: every block type, in picker order, and the NAM block's loading.
+// Konsole: every block type, in picker order, and the NAM block's loading.
 #include "Amps.h"
 #include "Cabs.h"
 #include "Delays.h"
@@ -23,7 +23,7 @@
 #include "NAM/activations.h"
 #endif
 
-namespace ks::kos
+namespace ks::kon
 {
 std::atomic<float>& interfaceDbu()
 {
@@ -101,7 +101,7 @@ bool NamAmp::load (const std::string& path, std::string& error)
         nam::activations::Activation::enable_fast_tanh();
         const std::filesystem::path fp (std::u8string (path.begin(), path.end()));
         auto model = nam::get_dsp (fp);
-        if (model == nullptr) { error = "That file isn't a capture Kosmos can read"; return false; }
+        if (model == nullptr) { error = "That file isn't a capture Konsole can read"; return false; }
         if (model->NumInputChannels() != 1 || model->NumOutputChannels() != 1) { error = "Only mono captures work here"; return false; }
         model->Reset (sr, maxBlock);
         // calibration: hit the capture at the level it was captured at, then match loudness
@@ -153,7 +153,7 @@ bool NamAmp::load (const std::string& path, std::string& error)
             std::this_thread::sleep_for (std::chrono::milliseconds (10));
         }
         delete raw;
-        error = "Kosmos is busy, try again";
+        error = "Konsole is busy, try again";
         return false;
     }
     catch (const std::exception& e)
@@ -180,4 +180,4 @@ void NamAmp::unload()
     name.clear();
     path_.clear();
 }
-} // namespace ks::kos
+} // namespace ks::kon

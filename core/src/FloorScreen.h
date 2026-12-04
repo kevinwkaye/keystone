@@ -33,7 +33,7 @@ namespace ks::floor
 {
 constexpr int kWidth = 320, kHeight = 240;
 
-enum class Screen { Splash, Song, Stomp, Tuner, Alert, Kuddle, Kaleidoscope, TapTempo };
+enum class Screen { Splash, Song, Stomp, Tuner, Alert, Kuddle, Kaleidoscope, TapTempo, Konsole };
 
 // a hold job running only while its switch is down (as Controller::Held)
 enum class Held { None, Brake, Runaway, SpeckleHold, WatchLive, Squeeze };
@@ -99,6 +99,13 @@ struct View
     // pedal moves and A+B's job (0.6.21); empty ones are left off
     std::array<std::string, 4> kalTap, kalHold;
     std::string kalExp, kalCombo;
+
+    // Konsole (0.7.0): the preset, Scenes or Stomp, and what A to D are
+    std::string konPreset;
+    int konMode = 0, konScene = 0;
+    std::array<std::string, 4> konNames;
+    std::array<bool, 4> konOn {};
+    bool konHold = false;
 
     bool operator== (const View&) const = default;
 };

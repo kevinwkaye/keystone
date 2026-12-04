@@ -1,0 +1,103 @@
+#pragma once
+// Konsole (0.7.0): the rig's presets, scenes and footswitches, and the phone's Konsole pages.
+//
+// A preset is the grid (blocks, lanes, split and blend, the expression pedal's job), four
+// scenes over it, a tempo, and four stomp switches. A scene is the base preset with some
+// blocks switched differently and some controls set differently; changing scene glides
+// every control there over the preset's glide time (in bars), switches blocks on at once
+// and off when the glide lands. Editing a control changes what you hear: the scene's own
+// value if this scene sets it, otherwise the preset's (and "this scene only" makes it the
+// scene's). Presets live in konsole.json; the working state is kept as you play so nothing
+// is lost to a restart, and Save makes it the preset.
+//
+// Control thread only, like the rest of the controller.
+#include "Konsole.h"
+
+#include "../../third_party/nlohmann/json.hpp"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace ks::kon
+{
+class KonsoleRig
+{
+public:
+    static constexpr int kMaxBlocks = 14;
+    static constexpr int kScenes = 4;
+    static constexpr float kBudgetPct = 65.0f;   // Konsole keeps a third of the Pi's audio core spare
+
+    KonsoleRig (Konsole& engine, std::string dataDir, std::string capturesDir);
+    void load();                 // konsole.json (factory presets on the first run)
+    void activate (bool on);     // Konsole up or down: captures load while it's up
+    bool active() const { return up; }
+
+    // ---- footswitches (Konsole's map) ----
+    void tapSwitch (int sw);     // scenes mode: scene A to D; stomp mode: block A to D
+    void toggleMode();           // tap C and D together
+    void stepPreset (int dir);   // hold A, hold B
+    void hold (bool on);         // hold D: freeze, infinite, hold
+    void armTap();               // tap A and B together: B taps the tempo
+    bool tapArmed() const { return tapping; }
+    void tap (double now);
+    void disarmTap() { tapping = false; taps.clear(); }
+
+    // ---- the phone ----
+    // {"t":"kon","op":...}: returns the reply (often the new state); empty when nothing to say
+    std::string message (const nlohmann::json& m);
+    std::string stateJson() const;
+    std::string catalogueJson() const;
+    std::string meterJson() const;     // block costs, lane peaks, the blend now
+
+    // ---- the floor screen and lights ----
+    struct Floor
+    {
+        std::string preset;
+        int mode = 0;                       // 0 scenes, 1 stomp
+        int scene = 0;
+        std::array<std::string, 4> names;   // scene names, or the stomp blocks' names
+        std::array<bool, 4> on {};          // stomp: each switch's block is on
+        double bpm = 120;
+        bool holding = false, tapping = false;
+    };
+    Floor floor() const;
+
+    std::function<void (const std::string&)> toast;   // the controller's toast
+    std::function<void (const std::string&)> log;
+    std::function<void (const std::string&)> mark;    // the recorder's marks
+    // the host's live CPU reading (0..1 of the audio core), for the picker's limit
+    std::function<float()> cpuNow;
+
+private:
+    struct Block;
+    Konsole& eng;
+    std::string dataDir, capturesDir;
+    nlohmann::json doc;          // presets, current, learnt costs, settings
+    int current = 0;
+    int scene = 0;
+    bool edited = false, up = false, holding = false, tapping = false;
+    std::vector<double> taps;
+    double lastWorkSave = 0;
+
+    nlohmann::json& preset();
+    const nlohmann::json& preset() const;
+    void applyPreset (bool loadCaptures);
+    void applyScene (int i, bool glide);
+    RigSpec specFor (int sceneIndex) const;
+    float valueIn (const nlohmann::json& b, int i, int sceneIndex) const;
+    bool onIn (const nlohmann::json& b, int sceneIndex) const;
+    nlohmann::json* findBlock (const std::string& uid);
+    std::string newUid();
+    float costOf (const std::string& type) const;
+    float plannedCost (const std::string& extraType = {}) const;
+    int namCount() const;
+    int namLimit() const;
+    void loadCaptures();
+    void save() const;
+    void saveWorking();
+    void learnCosts();
+    static nlohmann::json factory();
+    std::vector<std::string> captureFiles() const;
+};
+} // namespace ks::kon
