@@ -454,11 +454,28 @@ public:
     void handleMidi (const MidiMessage& m)
     {
         // Footswitches may send controllers or notes; a note counts as controller 128 + note
+        // and a program change as 256 + program: one message for the whole press (0.6.28)
         int cc, val;
         if (m.isController()) { cc = m.getControllerNumber(); val = m.getControllerValue(); }
         else if (m.isNoteOnOrOff()) { cc = 128 + m.getNoteNumber(); val = m.isNoteOn() ? 127 : 0; }
+        else if (m.isProgramChange()) { cc = 256 + m.getProgramChangeNumber(); val = 127; }
         else return;
+        const bool oneShot = cc >= 256;
         const int ch = m.getChannel();
+
+        // every footswitch message goes in the log with the gap since the last one, so a report
+        // shows exactly what the footswitch sends when two switches go down together (0.6.28)
+        if (cc != pedals.expCC)
+        {
+            const double at = Time::getMillisecondCounterHiRes();
+            const double gap = at - lastRawFs.exchange (at);
+            MessageManager::callAsync ([ch, cc, val, gap]
+            {
+                const String what = cc < 128 ? "CC " + String (cc) : cc < 256 ? "note " + String (cc - 128) : "program change " + String (cc - 256);
+                Logger::writeToLog ("Footswitch in: channel " + String (ch) + ", " + what + ", value " + String (val)
+                                    + (gap < 10000.0 ? ", " + String (roundToInt (gap)) + " ms after the last" : String()));
+            });
+        }
 
         // Learn: the next controller moved takes the job
         const int learning = learnTarget.load();
@@ -478,7 +495,7 @@ public:
                     const int p = learning - 5;
                     pedals.comboChannel[(size_t) p] = ch; pedals.comboCC[(size_t) p] = cc;
                     if (pedals.comboCC[(size_t) (1 - p)] == cc) pedals.comboCC[(size_t) (1 - p)] = -1;
-                    said = p == 0 ? "A+B LEARNT" : "C+D LEARNT";
+                    said = p == 0 ? "E LEARNT" : "F LEARNT";
                 }
                 else
                 {
@@ -506,18 +523,31 @@ public:
             for (int p = 0; p < 2; ++p)
             {
                 if (pedals.comboCC[(size_t) p] < 0 || cc != pedals.comboCC[(size_t) p]) continue;
-                const bool on = (m.isController() && val >= 64) || m.isNoteOn();
+                const bool on = oneShot || (m.isController() && val >= 64) || m.isNoteOn();
                 for (int sw = p * 2; sw < p * 2 + 2; ++sw)
                 {
                     const int fc = jlimit (1, 16, pedals.fsChannel[(size_t) sw]), num = pedals.fsCC[(size_t) sw];
                     if (num < 128) rack->pushMidi (MidiMessage::controllerEvent (fc, num, on ? 127 : 0));
+                    else if (num >= 256) { if (on) rack->pushMidi (MidiMessage::programChange (fc, num - 256)); }
                     else if (on) rack->pushMidi (MidiMessage::noteOn (fc, num - 128, (uint8) 127));
                     else rack->pushMidi (MidiMessage::noteOff (fc, num - 128));
                 }
                 // Keystone hears it too, so holding A and B for a second always gets you back
                 // round to Keystone, even with a pedal loaded (0.6.10)
                 const double now = Time::getMillisecondCounterHiRes() * 0.001;
-                MessageManager::callAsync ([this, p, on, now] { controller->footswitchCombo (p, on, now); flush(); });
+                MessageManager::callAsync ([this, p, on, now, oneShot]
+                {
+                    controller->footswitchCombo (p, on, now);
+                    if (oneShot) controller->footswitchCombo (p, false, now + 0.05);
+                    flush();
+                });
+                if (oneShot)
+                    for (int sw = p * 2; sw < p * 2 + 2; ++sw)
+                    {
+                        const int fc = jlimit (1, 16, pedals.fsChannel[(size_t) sw]), num = pedals.fsCC[(size_t) sw];
+                        if (num < 128) rack->pushMidi (MidiMessage::controllerEvent (fc, num, 0));
+                        else if (num < 256) rack->pushMidi (MidiMessage::noteOff (fc, num - 128));
+                    }
                 return;
             }
             int fwdCh = ch;
@@ -526,6 +556,7 @@ public:
             if (cc == pedals.expCC && cc < 128) fwdCh = pedals.expChannel;
             fwdCh = jlimit (1, 16, fwdCh);
             if (m.isController()) rack->pushMidi (MidiMessage::controllerEvent (fwdCh, cc, val));
+            else if (oneShot) rack->pushMidi (MidiMessage::programChange (fwdCh, cc - 256));
             else if (m.isNoteOn()) rack->pushMidi (MidiMessage::noteOn (fwdCh, cc - 128, (uint8) val));
             else rack->pushMidi (MidiMessage::noteOff (fwdCh, cc - 128));
             if (cc == pedals.expCC && cc < 128) lastExpRaw.store (val);   // calibration still sees it
@@ -555,10 +586,11 @@ public:
             if (pedals.comboCC[(size_t) p] < 0 || cc != pedals.comboCC[(size_t) p]) continue;
             const double now = Time::getMillisecondCounterHiRes() * 0.001;
             const bool down = val >= 64;
-            MessageManager::callAsync ([this, p, down, now]
+            MessageManager::callAsync ([this, p, down, now, oneShot]
             {
-                if (down) { lastFsTime = now; lastFsName = p == 0 ? "A+B press" : "C+D press"; }
+                if (down) { lastFsTime = now; lastFsName = p == 0 ? "E press" : "F press"; }
                 controller->footswitchCombo (p, down, now);
+                if (oneShot) controller->footswitchCombo (p, false, now + 0.05);
                 flush();
             });
             return;
@@ -568,14 +600,15 @@ public:
         {
             if (cc != pedals.fsCC[(size_t) sw]) continue;
             const double now = Time::getMillisecondCounterHiRes() * 0.001;
-            if ((pedals.fsToggle >> sw) & 1)
+            if (((pedals.fsToggle >> sw) & 1) || oneShot)
             {
-                // a latching switch: every message is one tap
+                // a latching switch or a program change: every message is one tap, let go at
+                // once so its partner can still join it as E or F (0.6.28)
                 MessageManager::callAsync ([this, sw, now]
                 {
                     lastFsTime = now; lastFsName = String::charToString ((juce_wchar) ('A' + sw)) + " press";
                     controller->footswitchPress (sw, now);
-                    controller->footswitchRelease (sw, now + 0.05);
+                    controller->footswitchRelease (sw, now);
                     flush();
                 });
                 return;
@@ -621,7 +654,7 @@ private:
         {
             sw = juce::jlimit (0, 6, sw);
             learnTarget.store (sw);
-            controller->notify ((sw == 4 ? String ("MOVE THE PEDAL") : sw == 5 ? String ("PRESS A AND B TOGETHER") : sw == 6 ? String ("PRESS C AND D TOGETHER")
+            controller->notify ((sw == 4 ? String ("MOVE THE PEDAL") : sw == 5 ? String ("PRESS E (A AND B)") : sw == 6 ? String ("PRESS F (C AND D)")
                                  : String ("PRESS FOOTSWITCH ") + String::charToString ((juce_wchar) ('A' + sw))).toStdString());
         };
         controller->onCalibrate = [this] (int step)
@@ -1313,6 +1346,7 @@ private:
     double sysReadAt = -1;
     String hardwareWatchdog;
     String lastFsName;
+    std::atomic<double> lastRawFs { -1.0e9 };   // when the last footswitch message came in, ms
     std::atomic<double> lastExpTime { -1.0 };
     std::deque<std::pair<double, int>> dropHistory;
     Health cachedHealth;

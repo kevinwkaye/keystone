@@ -15,12 +15,12 @@ void PedalSettings::load()
     for (int i = 0; i < 4; ++i)
     {
         fsChannel[(size_t) i] = jlimit (1, 16, xml->getIntAttribute ("fsChannel" + String (i), fsChannel[(size_t) i]));
-        fsCC[(size_t) i] = jlimit (0, 255, xml->getIntAttribute ("fsCC" + String (i), fsCC[(size_t) i]));
+        fsCC[(size_t) i] = jlimit (0, 383, xml->getIntAttribute ("fsCC" + String (i), fsCC[(size_t) i]));
     }
     for (int i = 0; i < 2; ++i)
     {
         comboChannel[(size_t) i] = jlimit (0, 16, xml->getIntAttribute ("comboChannel" + String (i), comboChannel[(size_t) i]));
-        comboCC[(size_t) i] = jlimit (-1, 255, xml->getIntAttribute ("comboCC" + String (i), comboCC[(size_t) i]));
+        comboCC[(size_t) i] = jlimit (-1, 383, xml->getIntAttribute ("comboCC" + String (i), comboCC[(size_t) i]));
     }
     fsToggle = jlimit (0, 15, xml->getIntAttribute ("fsToggle", fsToggle));
     expChannel = jlimit (1, 16, xml->getIntAttribute ("expChannel", expChannel));

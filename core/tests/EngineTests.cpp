@@ -2000,6 +2000,23 @@ static void testController()
         c.footswitchPress (0, t); c.footswitchRelease (0, t + 0.05); c.footswitchPress (1, t + 0.1); c.footswitchRelease (1, t + 0.15); t += 0.5;
         CHECK (! c.tapping() && c.value (P::BitrotOn) != br2, "A tapped then B: B is Bitrot, no tap tempo");
         tap (1); tap (0);
+        // a footswitch sending each whole press at once (a latching switch, a program change, or
+        // one holding A back until the foot lifts): A arrives already let go, B follows (0.6.28)
+        c.footswitchPress (0, t); c.footswitchRelease (0, t); c.footswitchPress (1, t + 0.12); c.footswitchRelease (1, t + 0.12);
+        t += 0.5; c.tick (t);
+        CHECK (c.tapping() && c.lastToast() == "TAP TEMPO" && c.value (P::DriveVoice) == dv2 && c.value (P::BitrotOn) == br2, "E from two instant presses 120 ms apart: tap tempo");
+        std::this_thread::sleep_for (std::chrono::milliseconds (2100));
+        c.tick (t);
+        // an instant A on its own still taps, once the window has gone by
+        c.footswitchPress (0, t); c.footswitchRelease (0, t);
+        CHECK (c.value (P::DriveVoice) == dv2, "an instant A waits a moment");
+        t += 0.25; c.tick (t);
+        CHECK (c.value (P::DriveVoice) != dv2 && ! c.tapping(), "then taps on its own");
+        tap (0);
+        // two instant Bs in a row: the first one taps when the second comes
+        c.footswitchPress (1, t); c.footswitchRelease (1, t); t += 0.1;
+        c.footswitchPress (1, t); c.footswitchRelease (1, t); t += 0.3; c.tick (t);
+        CHECK (c.value (P::BitrotOn) == br2 && ! c.tapping(), "two instant Bs: two taps, Bitrot back where it was");
     }
     // C and D pressed together: Song mode, the moment both are down; Keep is off the feet
     const float slapBefore = c.value (P::CompSlap);

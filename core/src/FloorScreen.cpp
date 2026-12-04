@@ -571,7 +571,7 @@ struct Renderer::Impl
         }
         if (! v.kalCombo.empty())
         {
-            const float w = textAt ("A+B", x, y + 26, 20, kMute, 0.08f) + 10;
+            const float w = textAt ("E", x, y + 26, 20, kMute, 0.08f) + 10;
             textAt (v.kalCombo, x + w, y + 26, 24, kCream, 0.04f, false, 0, 598 - x - w, 14);
         }
     }

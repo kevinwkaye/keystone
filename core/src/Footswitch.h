@@ -16,7 +16,7 @@ public:
     enum Event { Down, Tap, HoldStart, HoldEnd, ComboAB, ComboCD, ComboHoldAB, ComboHoldCD };
     std::function<void (int sw, Event)> onEvent;
 
-    static constexpr double kHoldSeconds = 0.45, kComboWindow = 0.2, kComboHoldSeconds = 1.0;
+    static constexpr double kHoldSeconds = 0.45, kComboWindow = 0.2, kComboHoldSeconds = 1.0, kInstant = 0.025;
     // how long each switch is held before it counts as a hold: B (Gloss, Speckle's Hold) is quicker
     std::array<double, 4> holdSeconds { kHoldSeconds, 0.3, kHoldSeconds, kHoldSeconds };
 
@@ -24,12 +24,18 @@ public:
     // first is still down (0.6.26, was 120 ms): a stomp across two switches of a footswitch that
     // sends them on their own lands further apart than that. A first switch already let go is a
     // tap of its own, so a quick A then B stays two presses.
+    // A switch let go within 25 ms of its press is a footswitch sending the whole press at
+    // once (a latching switch, a program change, or one that holds a press back until the
+    // foot lifts), not a foot. Its tap waits out the window, so a partner landing in it still
+    // makes E or F (0.6.28).
     // Combos a plugin doesn't use are switched off, so a quick A then B is two presses.
-    std::array<bool, 2> pairEnabled { true, true };    // Keystone: A+B tap tempo and the rigs, C+D the mode
+    std::array<bool, 2> pairEnabled { true, true };    // Keystone: E (A and B) tap tempo and the rigs, F (C and D) the mode
 
     void press (int sw, double now)
     {
         if (sw < 0 || sw > 3) return;
+        // its last instant press is still waiting for a partner: that one was a tap after all
+        if (waiting[(size_t) sw]) { waiting[(size_t) sw] = false; if (onEvent) onEvent (sw, Tap); }
         // a combo switch whose release never came (one sent in a one-message mode): a real
         // press on either of its switches means the feet have moved on, so let it go quietly
         if (ext[(size_t) (sw / 2)]) clearPair (sw / 2);
@@ -52,9 +58,11 @@ public:
         downAt[(size_t) sw] = now;
 
         const int partner = sw ^ 1;
-        if (pairEnabled[(size_t) (sw / 2)] && down[(size_t) partner] && ! held[(size_t) partner]
-            && now - downAt[(size_t) partner] < kComboWindow)
+        const bool partnerDown = down[(size_t) partner] && ! held[(size_t) partner] && now - downAt[(size_t) partner] < kComboWindow;
+        const bool partnerWaiting = waiting[(size_t) partner] && now - waitAt[(size_t) partner] < kComboWindow;
+        if (pairEnabled[(size_t) (sw / 2)] && (partnerDown || partnerWaiting))
         {
+            waiting[(size_t) partner] = false;
             combo[(size_t) sw] = combo[(size_t) partner] = true;
             comboAt[(size_t) (sw / 2)] = now;
             comboHeld[(size_t) (sw / 2)] = false;
@@ -101,11 +109,23 @@ public:
         tick (now);
         down[(size_t) sw] = false;
         if (combo[(size_t) sw]) return;
+        if (! held[(size_t) sw] && now - downAt[(size_t) sw] < kInstant && pairEnabled[(size_t) (sw / 2)])
+        {
+            waiting[(size_t) sw] = true;
+            waitAt[(size_t) sw] = now;
+            return;
+        }
         if (onEvent) onEvent (sw, held[(size_t) sw] ? HoldEnd : Tap);
     }
 
     void tick (double now)
     {
+        for (int i = 0; i < 4; ++i)
+            if (waiting[(size_t) i] && now - waitAt[(size_t) i] >= kComboWindow)
+            {
+                waiting[(size_t) i] = false;
+                if (onEvent) onEvent (i, Tap);
+            }
         for (int pair = 0; pair < 2; ++pair)
         {
             const int a = pair * 2, b = a + 1;
@@ -124,7 +144,7 @@ public:
             }
     }
 
-    void reset() { down = {}; held = {}; combo = {}; comboHeld = {}; ext = {}; }
+    void reset() { down = {}; held = {}; combo = {}; comboHeld = {}; ext = {}; waiting = {}; }
     bool isDown (int sw) const { return down[(size_t) sw]; }
     // a two-switch press still on its way to its hold job: how long it's been down, else -1
     // (0.6.19, for the floor's progress bar)
@@ -144,6 +164,8 @@ private:
 
     std::array<bool, 4> down {}, held {}, combo {};
     std::array<bool, 2> ext {};   // the pair is down through a learnt combo message
+    std::array<bool, 4> waiting {};   // an instant press whose tap waits to see if its partner follows
+    std::array<double, 4> waitAt {};
     std::array<double, 4> downAt {};
     std::array<double, 2> comboAt {};
     std::array<bool, 2> comboHeld {};

@@ -981,7 +981,7 @@ var KS = (function () {
         '<span class="head">' + flip(x.k) + '<span class="nm">' + esc(x.name) + '</span></span><span class="st" style="color:' + (x.col || '#C9AE92') + '">' + x.st + '</span></button>' +
         '<button type="button" class="open" data-module="k.loop" aria-label="Looper settings">' + ICON.right + '</button></div>';
     }).join('') + '</div>' +
-      '<span class="small">Hold A: undo the last layer. Hold D: clear. Tap C and D together: back to Kuddle\'s switches.</span>' +
+      '<span class="small">Hold A: undo the last layer. Hold D: clear. Tap F (C and D): back to Kuddle\'s switches.</span>' +
       '<button type="button" class="visline" data-module="k.loop"><span class="vt"><span class="label" style="font-size:11px">Looper</span><span class="vname">Wear, speed, Dropper, Scrambler, Additive</span></span>' + ICON.right + '</button>';
   }
   function kudGuideSheet() {
@@ -1354,7 +1354,7 @@ var KS = (function () {
       (K && S.loopMode ? loopCard() : '') +
       (K ? '' : S.footMode === 1 ? '<span class="label">Effects in this song (phone only)</span>' : bankBar()) +
       (K && S.loopMode ? loopTiles() : '<div class="stomps' + (!K && S.footMode === 1 ? ' phoneonly' : '') + '">' + stomps + '</div>') + holds + note +
-      (K && !S.loopMode ? '<span class="small">Hold A or B for the last or next preset. Hold C: tuner. Hold D: squeeze. Tap C and D together: Loop mode.</span>' : '') +
+      (K && !S.loopMode ? '<span class="small">Hold A or B for the last or next preset. Hold C: tuner. Hold D: squeeze. Tap F (C and D): Loop mode.</span>' : '') +
       '<div class="minis" style="grid-template-columns:repeat(' + (K ? 2 : 3) + ',minmax(0,1fr))">' + out + tempo + pedal + '</div>' +
       (K ? '' : visualCard()) +
       nav('play') + '</section>';
@@ -1818,7 +1818,7 @@ var KS = (function () {
       pre = '<section class="card"><h2 class="label">Kuddle: tap and hold</h2>' + [['A', 'Mute', 'Last preset'], ['B', 'Auto wah', 'Next preset'], ['C', 'Room', 'Tuner'], ['D', 'Tape push', 'Squeeze while held']].map(function (j) {
         return '<div style="display:flex;align-items:center;gap:12px">' + flip(j[0]).replace('class="flip "', 'class="flip" style="width:36px;height:42px;font-size:22px"') +
           '<span style="flex:1"><span style="display:block;font-size:16px">Tap: ' + j[1] + '</span><span class="small">Hold: ' + j[2] + '</span></span></div>';
-      }).join('') + '<div class="small">Hold A and B for a second: on to Kaleidoscope (Keystone with Gig lock on). Hold C and D: Keep. Learn and pedal calibration are shared with Keystone: switch to Keystone to change them.</div></section>';
+      }).join('') + '<div class="small">Hold E (A and B) for a second: on to Kaleidoscope (Keystone with Gig lock on). Hold F (C and D): Keep. Learn and pedal calibration are shared with Keystone: switch to Keystone to change them.</div></section>';
     }
     else if (mod === 'footswitches') {
       var jobs = [['A', 'Grit: Edge / Drive. Groove: auto filter. Glow: Speckle', 'Next bank. Song mode: last song, on the press'], ['B', 'Grit: Bitrot. Groove: Dimension. Glow: delay', 'Grit: Gloss. Groove: nothing yet. Glow: Speckle Hold while held. Song mode: next part, on the press'],
@@ -1829,9 +1829,9 @@ var KS = (function () {
         return '<div style="display:flex;align-items:center;gap:12px">' + flip(j[0]).replace('class="flip "', 'class="flip" style="width:36px;height:42px;font-size:22px"') +
           '<span style="flex:1"><span style="display:block;font-size:16px">Tap: ' + j[1] + '</span><span class="small">Hold: ' + j[2] + '</span></span>' +
           '<button type="button" class="wide" style="height:44px;padding:0 14px;font-size:14px" data-learn="' + i + '">Learn</button></div>';
-      }).join('') + '<div class="small">Press C and D together to swap Stomp and Song mode. In Stomp mode, press A and B together for tap tempo, then tap B on the beat; hold them for a second to go round Keystone, Kuddle and Kaleidoscope. Songs and parts move in Song mode. Keep is the button on the phone.</div></section>' +
-        '<section class="card"><h2 class="label">Two switches together</h2><div class="small">Some footswitches, like the Chocolate Plus, send a message of their own when you press two switches together (E for A and B, F for C and D) and swallow the two presses. If pressing two together does nothing, tap Learn A+B, then press A and B together on the footswitch, and the same for C and D.</div>' +
-        '<div class="pair"><button type="button" class="wide" data-learn="5">Learn A+B</button><button type="button" class="wide" data-learn="6">Learn C+D</button></div></section>' +
+      }).join('') + '<div class="small">Press F (C and D together) to swap Stomp and Song mode. In Stomp mode, press E (A and B together) for tap tempo, then tap B on the beat. Hold E for a second to go round Keystone, Kuddle and Kaleidoscope. Songs and parts move in Song mode. Keep is the button on the phone.</div></section>' +
+        '<section class="card"><h2 class="label">E and F</h2><div class="small">E is A and B pressed together, F is C and D. Keystone picks them up from the two switches by themselves. If your footswitch sends a message of its own for E or F (the Chocolate Plus can), tap Learn E and press E, and the same for F. If Learn just keeps waiting, your footswitch sends the two switches, and there\'s nothing to learn.</div>' +
+        '<div class="pair"><button type="button" class="wide" data-learn="5">Learn E</button><button type="button" class="wide" data-learn="6">Learn F</button></div></section>' +
         '<section class="card"><h2 class="label">Expression</h2><div class="small">Rock the pedal to heel and press Heel, then to toe and press Toe. If heel and toe still work the wrong way round, press Reverse.</div>' +
         '<div class="pair"><button type="button" class="wide" data-cal="0">Heel</button><button type="button" class="wide" data-cal="1">Toe</button></div>' +
         '<div class="pair"><button type="button" class="wide" data-cal="3">' + (S.health && S.health.exp && S.health.exp.rev ? 'Reversed: on' : 'Reverse') + '</button></div>' +
@@ -1942,7 +1942,7 @@ var KS = (function () {
       (lm ? '<section class="card" style="flex-direction:row;align-items:center;gap:14px">' + kalFlip(lm.name.charAt(0), lm.colour) +
         '<span style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0"><span class="label">Loaded now</span><span style="font-size:22px;font-weight:700">' + esc(lm.name) + '</span><span class="small">' + esc(lm.from) + '</span>' + (S.kalId === loaded ? kalDots(loaded) : '') + '</span>' +
         '<button type="button" class="wide" style="height:44px;padding:0 16px" data-go="tone">Controls</button></section>'
-        : '<section class="card"><span style="font-size:17px;font-weight:700">No pedal loaded</span><span class="small">Pick one and load it. On the floor: tap A and B to look through them, D to load, hold A and B to go round to Keystone. With a pedal loaded, holding A and B still gets you back.</span></section>') +
+        : '<section class="card"><span style="font-size:17px;font-weight:700">No pedal loaded</span><span class="small">Pick one and load it. On the floor: tap A and B to look through them, D to load, hold E (A and B) to go round to Keystone. With a pedal loaded, holding E still gets you back.</span></section>') +
       '<h2 class="label">Pedals</h2>' +
       (ids.length ? '<div class="kgrid">' + grid + '</div>' + loadBtn +
         '<span class="small" style="text-align:center">The old pedal fades out, then the new one fades in.</span>'
@@ -2074,7 +2074,7 @@ var KS = (function () {
     return '<section class="screen" style="gap:14px">' + head +
       '<section class="card kface"><span class="kstrip" style="background:' + col + '"></span><span class="klabel">' + esc(m.from.toUpperCase()) + '</span>' + face + '</section>' +
       '<h2 class="label">Footswitches · tap here or stomp</h2><div class="kfeet">' + feet + '</div>' +
-      (m.combos ? '<span class="small">' + esc(m.combos) + ' Hold C and D for Keep.</span>' : '') +
+      (m.combos ? '<span class="small">' + esc(m.combos) + ' Hold F for Keep.</span>' : '') +
       (deep ? '<h2 class="label">Going deeper</h2>' + deep : '') +
       '<button type="button" class="wide" data-act="kalUnload" style="color:#F0997B">Put ' + esc(m.name) + ' away</button>' +
       nav('tone') + '</section>';
