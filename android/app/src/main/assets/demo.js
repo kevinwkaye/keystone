@@ -38,8 +38,9 @@ window.KSDemo = (function () {
     var outDb = inDb + 4 + (v('drive.on') > 0.5 ? 3 : 0);
     var m = { t: 'meter', out: Math.round(outDb * 10) / 10, rms: Math.round((outDb - 8) * 10) / 10, 'in': Math.round(inDb * 10) / 10,
       lim: 0, bloom: st.bank === 2 ? pedal : 0, bank: st.bank, job: st.bank === 0 ? (v('bitrot.on') > 0.5 && v('bitrot.pedal') > 0.5 ? 4 : 0) : st.bank === 1 ? (v('wah.on') > 0.5 ? 1 : 2) : 3,
-      jobv: pedal, jobOn: true, wait: false, rig: st.rig, melt: pedal, sq: 0, pedal: pedal, drone: droneOn ? 1 : 0, swell: false,
+      jobv: pedal, jobOn: true, wait: false, rig: st.rig, dig: Math.min(1, env * 0.9), melt: pedal, sq: 0, pedal: pedal, drone: droneOn ? 1 : 0, swell: false,
       grains: v('grains.on') > 0.5 ? 0.5 * env : 0, clip: false, light: false, cpu: 9.5, buf: 128, sr: 48000, lat: 6.1, rec: { on: false } };
+    if (st.values['morph.bank'] && Math.round(st.values['morph.bank']) - 1 === st.bank) m.morph = pedal;
     if (tunerOn) {
       var cents = 6 * Math.sin(t * 0.9) + 2 * Math.sin(t * 2.3);
       m.tuner = { on: true, note: 'A', oct: 1, cents: Math.round(cents * 10) / 10, hz: Math.round(55 * Math.pow(2, cents / 1200) * 10) / 10, valid: true };
@@ -88,6 +89,18 @@ window.KSDemo = (function () {
       case 'footMode': st.footMode = m.m ? 1 : 0; reply(state()); toast(st.footMode ? 'SONG MODE' : 'STOMP MODE'); break;
       case 'rig': st.rig = m.r ? 1 : 0; reply(state()); toast(st.rig ? 'KUDDLE' : 'KEYSTONE'); break;
       case 'stomp': stomp(m.k); break;
+      case 'move':   // Movement (0.6.25): kept with the demo song
+        st.moves = st.moves || {};
+        if (m.op === 'clear') delete st.moves[m.id]; else st.moves[m.id] = m.m;
+        reply(state()); toast(m.op === 'clear' ? 'MOVEMENT OFF' : 'MOVING'); break;
+      case 'morph':   // Morph (0.6.25): heel and toe from the sound now
+        st.morphSnap = st.morphSnap || {};
+        if (m.op === 'clear') st.morphSnap = {};
+        else { var snap = {}; Object.keys(st.values).forEach(function (k) { if (/^(drive|bitrot|preamp|filter|wah|dim|grains|delay|reverb|drone|lowcomp)\./.test(k) && !/\.on$/.test(k)) snap[k] = st.values[k]; }); st.morphSnap[m.op] = snap; }
+        var list = [];
+        if (st.morphSnap.heel && st.morphSnap.toe) Object.keys(st.morphSnap.heel).forEach(function (k) { if (st.morphSnap.toe[k] !== undefined && Math.abs(st.morphSnap.toe[k] - st.morphSnap.heel[k]) > 1e-6) list.push([k, st.morphSnap.heel[k], st.morphSnap.toe[k]]); });
+        st.morph = { heel: !!st.morphSnap.heel, toe: !!st.morphSnap.toe, list: list };
+        reply(state()); if (m.op !== 'clear') toast(m.op === 'heel' ? 'HEEL SOUND SET' : 'TOE SOUND SET'); break;
       case 'tuner': tunerOn = !!m.on; reply(state()); break;
       case 'drone': droneOn = false; break;
       case 'pedal': pedal = Math.max(0, Math.min(1, m.v)); break;

@@ -36,6 +36,40 @@ static constexpr float kBitStep = 0.85f;
 static constexpr float kBitSettleSec = 1.5f, kBitHoldSec = 4.0f;
 // Dynamics at 100%: the synth's level moves this many dB for each dB you play harder
 static constexpr float kBitDynMax = 1.0f;
+// Room EQ (0.6.25): one EQ after everything, on every song, for the room you're playing in.
+// Low cut (12 dB/octave, off at 20 Hz), Bass shelf at 80 Hz, Mud peak (150 to 500 Hz), Bite
+// peak at 1.2 kHz, Top shelf at 5 kHz. Off fades it out over 30 ms, so nothing clicks.
+struct RoomEq
+{
+    Biquad hp, bass, mud, bite, top;
+    Smoothed mix;
+    float last[6] = { -1, -1, -1, -1, -1, -1 };
+    float sr = 48000;
+    void prepare (float s) { sr = s; mix.setTime (0.03f, s); mix.reset (0); for (auto& l : last) l = -1; for (auto* b : { &hp, &bass, &mud, &bite, &top }) b->reset(); }
+    void update (const Vals& v)
+    {
+        mix.set (Vb (v, P::RoomOn) ? 1.0f : 0.0f);
+        const float now[6] = { V (v, P::RoomLowCut), V (v, P::RoomBass), V (v, P::RoomMud), V (v, P::RoomMudHz), V (v, P::RoomBite), V (v, P::RoomTop) };
+        if (std::equal (now, now + 6, last)) return;
+        hp.highPass (now[0], 0.707f, sr);
+        bass.lowShelf (80.0f, now[1], sr);
+        mud.peak (now[3], 1.1f, now[2], sr);
+        bite.peak (1200.0f, 0.9f, now[4], sr);
+        top.highShelf (5000.0f, now[5], sr);
+        std::copy (now, now + 6, last);
+    }
+    bool active() const { return mix.target > 0.0f || mix.current() > 1.0e-5f; }
+    float process (float x)
+    {
+        const float m = mix.next();
+        if (m < 1.0e-5f) return x;
+        float y = x;
+        if (last[0] > 21.0f) y = hp.process (y);
+        y = top.process (bite.process (mud.process (bass.process (y))));
+        return x + (y - x) * m;
+    }
+};
+
 struct Engine::Impl
 {
     float sr = 48000;
@@ -66,6 +100,7 @@ struct Engine::Impl
     std::string spacePath, spaceName;
     Biquad paHp, paLp;
     Limiter limiter;
+    RoomEq roomKs, roomKud;   // Keystone before its limiter, Kuddle on its way out
     VinylBrake brake;
     PlayLevel play;
 
@@ -267,6 +302,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     d.paHp.highPass (45, 0.707f, s);
     d.paLp.lowPass (5500, 0.707f, s);
     d.limiter.prepare (s);
+    d.roomKs.prepare ((float) s); d.roomKud.prepare ((float) s);
     d.brake.prepare ((float) s);
     d.play.prepare (s, 0.045f);
     for (auto* sm : { &d.lowLevel, &d.highLevel, &d.outLevel, &d.tunerGate, &d.bitrotOn, &d.preOn, &d.filtOn, &d.dimOn, &d.wahOn })
@@ -334,6 +370,7 @@ void Engine::setPedal (float pos)
     pos = clampf (pos, 0.0f, 1.0f);
     if (rigNow.load() == 1) { meltPos.store (pos); lastPedal.store (pos); return; }   // Kuddle: the Melt sweep
     if (rigNow.load() == 2) return;   // Kaleidoscope: the pedal belongs to the loaded plugin
+    if (morphing()) { morphPos.store (pos); lastPedal.store (pos); return; }   // Morph: the controller blends
     const int t = pedalTarget();
     auto& j = job[(size_t) t];
     const float last = lastPedal.load();
@@ -355,11 +392,18 @@ void Engine::setPedal (float pos)
     lastPedal.store (pos);
 }
 
+bool Engine::morphing() const
+{
+    const int mb = (int) std::lround (getParam (P::MorphBank));
+    return rigNow.load() == 0 && mb > 0 && mb - 1 == pedalBank.load();
+}
+
 void Engine::setPedalBank (int bank) { pedalBank.store (std::clamp (bank, 0, 2)); }
 
 void Engine::resetPedalJobs()
 {
     for (auto& j : job) { j.active.store (false); j.caught.store (false); }
+    morphPos.store (-1.0f);   // a new song or part starts on its heel sound until the pedal moves
     job[(size_t) PedalJob::Dirt].value.store (1.0f);
     job[(size_t) PedalJob::Wah].value.store (0.5f);
     job[(size_t) PedalJob::Volume].value.store (1.0f);
@@ -411,6 +455,8 @@ Meters Engine::meters() const
     m.onsets = d.lsOnsets.load (std::memory_order_relaxed);
     m.onsetStrength = d.lsOnsetStrength.load (std::memory_order_relaxed);
     m.notePc = d.lsNotePc.load (std::memory_order_relaxed);
+    m.morphActive = morphing();
+    m.morph = morphPos.load();
     m.noteClarity = d.lsNoteClarity.load (std::memory_order_relaxed);
     m.droneSwelling = d.drone.swelling();
     m.grainsActivity = d.grains.activityLevel();
@@ -614,6 +660,7 @@ void Engine::process (const float* in, float* out, int numSamples)
         d.lowLevel.set (dbToGain (V (v, P::SplitLowLevel)));
         d.highLevel.set (dbToGain (V (v, P::SplitHighLevel)));
         d.outLevel.set (dbToGain (V (v, P::OutLevel)));
+        d.roomKs.update (v); d.roomKud.update (v);
         d.bitrotOn.set (Vb (v, P::BitrotOn) ? bitMix : 0.0f);
         {
             // with the watch on and the pedal Bitrot's own, Bitrot is all you hear
@@ -889,6 +936,7 @@ void Engine::process (const float* in, float* out, int numSamples)
                 if (pa) o = d.paLp.process (d.paHp.process (o));
                 o *= d.tunerGate.next();
                 o = d.brake.process (o, braking);
+                o = d.roomKs.process (o);
                 if (std::fabs (o) > 0.99f) d.clipped.store (true);
                 o = d.limiter.process (o, limitOn);
                 y[i] = o;
@@ -962,7 +1010,7 @@ void Engine::process (const float* in, float* out, int numSamples)
             {
                 const float k = d.rigMix.next();
                 // Keystone's input has already faded, so what's left of it is its tails
-                y[i] += 0.5f * (d.kudL[(size_t) i] + d.kudR[(size_t) i]) * k;   // mono out
+                y[i] += d.roomKud.process (0.5f * (d.kudL[(size_t) i] + d.kudR[(size_t) i])) * k;   // mono out, through the Room EQ
             }
         }
         else d.kuddleRunning = false;

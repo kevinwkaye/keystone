@@ -191,6 +191,9 @@ private:
     void watchApply (float t);
     void watchWrist (const float* q);
     void watchTick();
+    void driveTick();   // Movement and Morph (0.6.25): move the controls they own
+    std::string moveMessage (const std::string& line);
+    std::string morphMessage (const std::string& line);
     void loadPedal (const std::string& id);   // Kaleidoscope: "" puts it away
     std::string kalParamsJson() const;
     void handleMessageInner (const std::string& line, const std::function<void (const std::string&)>& reply);

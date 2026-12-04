@@ -59,6 +59,8 @@ struct Controller::Song
     std::string name;
     bool part = false;                      // a part of the song above it
     std::map<std::string, float> values;   // non-global parameters only
+    json moves = json::object();   // Movement (0.6.25): {"delay.mix": {k, a, b, bars, shape, when, follow, reach}}
+    json morph = json::object();   // Morph (0.6.25): {"heel": {id: v}, "toe": {id: v}}
 };
 
 struct Controller::State
@@ -124,10 +126,45 @@ struct Controller::State
     bool kal = false, gigLock = false;
     int kalPick = 0;              // the pedal highlighted on the floor screen
     std::string kalId;            // the pedal loaded, or ""
+    // Movement and Morph (0.6.25): the controls they move, each with the song's own value under it.
+    // Those don't count as edits, and saving keeps the value under them.
+    std::map<int, float> driven;
+    double moveStart = 0, lastDrive = 0;
+    std::map<std::string, float> moveSmooth;
+    float usualDb = -18.0f, digNow = 0.0f, morphLast = -2.0f;
+    // Room EQ (0.6.25): each room's bands, by room.pick
+    json rooms = json::array();
 };
 
 static bool isGlobal (int i) { return (paramTable()[i].flags & Global) != 0; }
 static bool isKuddle (int i) { return (paramTable()[i].flags & Kuddle) != 0; }
+// a control Movement and Morph can glide: a number, not a switch or a choice
+static bool glides (int i)
+{
+    const auto& p = paramTable()[i];
+    return (p.kind == Kind::Flip || p.kind == Kind::Slider) && ! (p.flags & (Global | Hidden)) && i != (int) P::Tempo;
+}
+static float between (int i, float a, float b, float x)
+{
+    const auto& p = paramTable()[i];
+    if ((p.flags & Log) && a > 0.0f && b > 0.0f) return a * std::pow (b / a, x);   // frequencies and times glide evenly by ear
+    return a + (b - a) * x;
+}
+static const P kRoomBands[] = { P::RoomLowCut, P::RoomBass, P::RoomMud, P::RoomMudHz, P::RoomBite, P::RoomTop };
+
+// what Morph moves in this song: [id, heel, toe] for each control that differs
+static json morphList (const json& morph)
+{
+    json out = json::array();
+    if (! morph.contains ("heel") || ! morph.contains ("toe")) return out;
+    const auto& heel = morph["heel"];
+    const auto& toe = morph["toe"];
+    for (auto it = heel.begin(); it != heel.end(); ++it)
+        if (toe.contains (it.key()) && std::fabs (toe[it.key()].get<float>() - it.value().get<float>()) > 1.0e-6f)
+            out.push_back (json::array ({ it.key(), it.value(), toe[it.key()] }));
+    return out;
+}
+
 
 // a Keystone song's values: everything but the globals and Kuddle's
 static std::map<std::string, float> defaults()
@@ -336,6 +373,8 @@ static std::vector<Controller::Song> readList (const json& j, const std::map<std
         if (js.contains ("values") && js["values"].is_object())
             for (auto it = js["values"].begin(); it != js["values"].end(); ++it)
                 if (it.value().is_number() && song.values.count (it.key())) song.values[it.key()] = it.value().get<float>();
+        if (js.contains ("moves") && js["moves"].is_object()) song.moves = js["moves"];
+        if (js.contains ("morph") && js["morph"].is_object()) song.morph = js["morph"];
         // setlist version 7 (0.4.0): quieter Bitrot, a shorter drone trail, a Blumes that cuts
         // through. Only values still on the old defaults move; ones you'd changed stay.
         if (parts && version < 7)
@@ -409,6 +448,7 @@ void Controller::load()
                 if (i >= 0 && isGlobal (i) && it.value().is_number()) engine.setParam ((P) i, it.value().get<float>());
             }
         s->captureFile = st.value ("capture", std::string());
+        if (st.contains ("rooms") && st["rooms"].is_array()) s->rooms = st["rooms"];
         s->captureShort.clear();
         if (st.contains ("captureShort") && st["captureShort"].is_object())
             for (auto it = st["captureShort"].begin(); it != st["captureShort"].end(); ++it)
@@ -498,6 +538,8 @@ void Controller::saveSetlist() const
         js["name"] = song.name;
         if (song.part) js["part"] = true;
         js["values"] = song.values;
+        if (! song.moves.empty()) js["moves"] = song.moves;
+        if (! song.morph.empty()) js["morph"] = song.morph;
         j["songs"].push_back (js);
     }
     writeJsonAtomic (toPath (dataDir) / listFile (s->rig), j);
@@ -517,6 +559,7 @@ void Controller::saveSettings() const
     j["footMode"] = s->footMode;
     j["gigLock"] = s->gigLock;
     j["myDefaults"] = s->myDefaults;
+    j["rooms"] = s->rooms;
     j["defaultsVersion"] = 11;
     j["wifi"] = { { "on", s->wifiOn }, { "ssid", s->wifiSsid }, { "pass", s->wifiPass } };
     writeJsonAtomic (toPath (dataDir) / "settings.json", j);
@@ -594,6 +637,11 @@ void Controller::applySong (int i, bool keepGoing)
     if (s->songs.empty()) return;
     i = std::clamp (i, 0, songCount() - 1);
     s->current = i;
+    // Movement starts again from the top of the new part, Morph from its heel sound
+    s->driven.clear();
+    s->moveSmooth.clear();
+    s->moveStart = steadyNow();
+    s->morphLast = -2.0f;
     // a part of the same song: delay and reverb switched off keep their tails, so the
     // request goes in before the new settings
     if (keepGoing) engine.action (Action::Spill);
@@ -681,6 +729,7 @@ bool Controller::edited() const
     for (const auto& [id, v] : s->songs[(size_t) s->current].values)
     {
         const int p = findParam (id.c_str());
+        if (p >= 0 && s->driven.count (p)) continue;   // moving by itself: not an edit
         if (p >= 0 && std::fabs (engine.getParam ((P) p) - v) > 1.0e-4f) return true;
     }
     return false;
@@ -689,6 +738,26 @@ bool Controller::edited() const
 void Controller::setValue (P p, float v, bool broadcast)
 {
     engine.setParam (p, v);
+    if (auto d = s->driven.find ((int) p); d != s->driven.end()) d->second = engine.getParam (p);   // moving: this is now the value under it
+    // Room EQ: the bands belong to the room picked; picking a room brings its own bands back
+    if (std::find (std::begin (kRoomBands), std::end (kRoomBands), p) != std::end (kRoomBands))
+    {
+        const int r = std::clamp ((int) std::lround (engine.getParam (P::RoomPick)), 0, 3);
+        while (s->rooms.size() < 4) s->rooms.push_back (json::object());
+        s->rooms[(size_t) r][info (p).id] = engine.getParam (p);
+    }
+    if (p == P::RoomPick)
+    {
+        const int r = std::clamp ((int) std::lround (engine.getParam (P::RoomPick)), 0, 3);
+        while (s->rooms.size() < 4) s->rooms.push_back (json::object());
+        const auto& room = s->rooms[(size_t) r];
+        for (auto b : kRoomBands)
+        {
+            const char* id = info (b).id;
+            engine.setParam (b, room.contains (id) && room[id].is_number() ? room[id].get<float>() : info (b).def);
+            if (broadcast) queue (dumps (json { { "t", "val" }, { "id", id }, { "v", engine.getParam (b) }, { "edited", edited() } }));
+        }
+    }
     if (p == P::RecOn) s->recorder->setEnabled (v > 0.5f);
     if (isGlobal ((int) p)) saveSettings();
     if (broadcast)
@@ -707,7 +776,9 @@ std::map<std::string, float> Controller::soundNow (std::map<std::string, float> 
     for (auto& [id, v] : into)
     {
         const int p = findParam (id.c_str());
-        if (p >= 0) v = engine.getParam ((P) p);
+        if (p < 0) continue;
+        const auto d = s->driven.find (p);
+        v = d != s->driven.end() ? d->second : engine.getParam ((P) p);   // a moving control saves the value under it
     }
     return into;
 }
@@ -873,6 +944,7 @@ void Controller::tick (double now)
         }
     }
     watchTick();
+    driveTick();
     if (s->listenFinished.exchange (false))
     {
         std::string folder, err;
@@ -1627,6 +1699,12 @@ std::string Controller::stateJson() const
                      { "installed", ids }, { "gigLock", s->gigLock } };
     }
     j["edited"] = edited();
+    if (! s->songs.empty())
+    {
+        const auto& song = s->songs[(size_t) s->current];
+        j["moves"] = song.moves;
+        j["morph"] = { { "heel", song.morph.contains ("heel") }, { "toe", song.morph.contains ("toe") }, { "list", morphList (song.morph) } };
+    }
     j["maxSongs"] = kMaxSongs;
     j["tuner"] = tunerOn();
     j["capture"] = engine.captureName();
@@ -2276,6 +2354,187 @@ std::string Controller::takesJson() const
     return dumps (j);
 }
 
+// ---------------------------------------------------------------------------------------
+// Movement and Morph (0.6.25)
+// ---------------------------------------------------------------------------------------
+// Movement: a control moves by itself, saved with the song or part. Ramp goes from a to b
+// over some bars in the song's tempo (once, looping, or there and back), Wave sways between
+// them, and Your playing sits at a when you play softly and pushes towards b as you dig in.
+// Morph: in the bank the song picks, the pedal blends the heel sound into the toe sound.
+void Controller::driveTick()
+{
+    const double now = steadyNow();
+    const float dt = (float) std::clamp (now - s->lastDrive, 0.0, 0.25);
+    s->lastDrive = now;
+    if (s->songs.empty() || s->kal) return;
+    auto& song = s->songs[(size_t) s->current];
+    const Meters m = engine.meters();
+    // what's usual for you lately: the level you play at, followed over about 20 seconds
+    const float inDb = gainToDb (std::max (m.inPeak, 1.0e-6f));
+    if (inDb > -45.0f) s->usualDb += (inDb - s->usualDb) * (1.0f - std::exp (-dt / 20.0f));
+    auto drive = [&] (int p, float v)
+    {
+        s->driven.emplace (p, engine.getParam ((P) p));   // the first time: the value under it
+        if (paramTable()[p].kind == Kind::Choice) v = std::round (v);
+        engine.setParam ((P) p, v);
+    };
+
+    // Morph first, so a control with Movement on it follows the Movement
+    if (m.morphActive && m.morph >= 0.0f && std::fabs (m.morph - s->morphLast) > 1.0e-3f
+        && song.morph.contains ("heel") && song.morph.contains ("toe"))
+    {
+        s->morphLast = m.morph;
+        const auto& heel = song.morph["heel"];
+        const auto& toe = song.morph["toe"];
+        for (auto it = heel.begin(); it != heel.end(); ++it)
+        {
+            const int p = findParam (it.key().c_str());
+            if (p < 0 || ! glides (p) || ! toe.contains (it.key()) || ! it.value().is_number()) continue;
+            const float h = it.value().get<float>(), t = toe[it.key()].get<float>();
+            if (std::fabs (t - h) < 1.0e-6f) continue;
+            drive (p, between (p, h, t, m.morph));
+        }
+    }
+
+    float dig = 0.0f;
+    const float bpm = std::max (40.0f, engine.getParam (P::Tempo));
+    for (auto it = song.moves.begin(); it != song.moves.end(); ++it)
+    {
+        const int p = findParam (it.key().c_str());
+        if (p < 0 || isGlobal (p) || ! it.value().is_object()) continue;
+        const auto& mv = it.value();
+        const auto& in = paramTable()[p];
+        const int kind = mv.value ("k", 0);
+        const float a = mv.value ("a", in.def), b = mv.value ("b", in.def);
+        float x = 0.0f;
+        if (kind == 2)
+        {
+            // soft playing sits at a; "hard" is 3, 6 or 9 dB over what's usual for you
+            static const float reach[] = { 3.0f, 6.0f, 9.0f }, follow[] = { 0.06f, 0.5f, 3.0f };
+            const float lo = s->usualDb - 6.0f, hi = s->usualDb + reach[std::clamp (mv.value ("reach", 1), 0, 2)];
+            const float target = clampf ((inDb - lo) / (hi - lo), 0.0f, 1.0f);
+            float& sm = s->moveSmooth[it.key()];
+            const float tau = follow[std::clamp (mv.value ("follow", 1), 0, 2)];
+            // every note jumps up straight away and falls back a little slower
+            const float t = kind == 2 && target > sm && tau < 0.1f ? 0.01f : tau;
+            sm += (target - sm) * (1.0f - std::exp (-dt / t));
+            x = sm;
+            dig = std::max (dig, target);
+        }
+        else
+        {
+            const float bars = (float) std::clamp (mv.value ("bars", 8), 1, 64);
+            double t = (now - s->moveStart) / (bars * 4.0 * 60.0 / bpm);
+            if (kind == 1) x = 0.5f - 0.5f * (float) std::cos (2.0 * M_PI * t);   // Wave: a to b and back each time round
+            else
+            {
+                const int when = mv.value ("when", 0);
+                if (when == 0) t = std::min (t, 1.0);
+                else if (when == 1) t -= std::floor (t);
+                else { t = std::fmod (t, 2.0); if (t > 1.0) t = 2.0 - t; }
+                const float u = (float) t;
+                const int shape = mv.value ("shape", 1);
+                x = shape == 0 ? u : shape == 1 ? u * u * (3.0f - 2.0f * u) : u * u * u;   // Straight, Swell, Late rush
+            }
+        }
+        drive (p, between (p, a, b, x));
+    }
+    s->digNow = dig;
+}
+
+static json moveFrom (const json& in, int p)
+{
+    const auto& info = paramTable()[p];
+    auto num = [&] (const char* k, float d) { return in.contains (k) && in[k].is_number() ? clampf (in[k].get<float>(), info.min, info.max) : d; };
+    auto pick = [&] (const char* k, int d, int hi) { return in.contains (k) && in[k].is_number() ? std::clamp ((int) std::lround (in[k].get<double>()), 0, hi) : d; };
+    static const int barsOk[] = { 1, 2, 4, 8, 16, 32, 64 };
+    int bars = pick ("bars", 8, 64);
+    if (std::find (std::begin (barsOk), std::end (barsOk), bars) == std::end (barsOk)) bars = 8;
+    return json { { "k", pick ("k", 0, 2) }, { "a", num ("a", info.def) }, { "b", num ("b", info.max) }, { "bars", bars },
+                  { "shape", pick ("shape", 1, 2) }, { "when", pick ("when", 0, 2) }, { "follow", pick ("follow", 1, 2) }, { "reach", pick ("reach", 1, 2) } };
+}
+
+// {"t":"move","op":"set","id":"delay.mix","m":{...}} or {"t":"move","op":"clear","id":...}
+std::string Controller::moveMessage (const std::string& line)
+{
+    const auto m = json::parse (line, nullptr, false);
+    const std::string id = m.is_object() ? m.value ("id", std::string()) : std::string();
+    const int p = findParam (id.c_str());
+    auto ack = [&] (bool ok, const std::string& why) { return dumps (json { { "t", "moveAck" }, { "ok", ok }, { "why", why }, { "id", id } }); };
+    if (s->songs.empty() || p < 0 || ! glides (p)) return ack (false, "That control can't move by itself");
+    auto& song = s->songs[(size_t) s->current];
+    if (m.value ("op", std::string ("set")) == "clear")
+    {
+        song.moves.erase (id);
+        if (auto d = s->driven.find (p); d != s->driven.end()) { engine.setParam ((P) p, d->second); s->driven.erase (d); }
+        s->moveSmooth.erase (id);
+    }
+    else
+    {
+        if (! m.contains ("m") || ! m["m"].is_object()) return ack (false, "No movement sent");
+        song.moves[id] = moveFrom (m["m"], p);
+        s->moveStart = steadyNow();   // start again from the top, so you hear it straight away
+        s->moveSmooth.erase (id);
+    }
+    saveSetlist();
+    queueState();
+    return ack (true, "");
+}
+
+// {"t":"morph","op":"heel"|"toe"|"clear"}: the sound now becomes the heel or toe sound
+std::string Controller::morphMessage (const std::string& line)
+{
+    const auto m = json::parse (line, nullptr, false);
+    const std::string op = m.is_object() ? m.value ("op", std::string()) : std::string();
+    auto ack = [&] (bool ok, const std::string& why) { return dumps (json { { "t", "morphAck" }, { "ok", ok }, { "why", why }, { "op", op } }); };
+    if (s->songs.empty() || s->rig != 0) return ack (false, "Morph is Keystone's");
+    auto& song = s->songs[(size_t) s->current];
+    if (op == "clear")
+    {
+        song.morph = json::object();
+        // controls only Morph was holding go back to the value under them
+        for (auto it = s->driven.begin(); it != s->driven.end();)
+        {
+            if (song.moves.contains (paramTable()[it->first].id)) { ++it; continue; }
+            engine.setParam ((P) it->first, it->second);
+            it = s->driven.erase (it);
+        }
+    }
+    else if (op == "heel" || op == "toe")
+    {
+        json snap = json::object();
+        for (const auto& [id, v] : song.values)
+        {
+            const int p = findParam (id.c_str());
+            if (p >= 0 && glides (p)) snap[id] = engine.getParam ((P) p);
+        }
+        song.morph[op] = snap;
+        // with both ends set, the heel sound plays until the pedal moves, and the toe edits
+        // you made to get there don't count as changes to the song
+        if (song.morph.contains ("heel") && song.morph.contains ("toe"))
+        {
+            const auto& heel = song.morph["heel"];
+            const auto& toe = song.morph["toe"];
+            for (auto it = heel.begin(); it != heel.end(); ++it)
+            {
+                const int p = findParam (it.key().c_str());
+                if (p < 0 || ! toe.contains (it.key()) || std::fabs (toe[it.key()].get<float>() - it.value().get<float>()) < 1.0e-6f) continue;
+                const float h = it.value().get<float>();
+                const auto sv = song.values.find (it.key());
+                s->driven[p] = sv != song.values.end() ? sv->second : h;
+                const float pos = engine.meters().morph;
+                engine.setParam ((P) p, engine.morphing() && pos >= 0.0f ? between (p, h, toe[it.key()].get<float>(), pos) : h);
+            }
+            s->morphLast = -2.0f;
+        }
+        queueToast (op == "heel" ? "HEEL SOUND SET" : "TOE SOUND SET");
+    }
+    else return ack (false, "Unknown");
+    saveSetlist();
+    queueState();
+    return ack (true, "");
+}
+
 std::string Controller::meterJson (float cpuLoad, int bufferSize, double sampleRate, double latencyMs) const
 {
     const auto m = engine.meters();
@@ -2307,6 +2566,8 @@ std::string Controller::meterJson (float cpuLoad, int bufferSize, double sampleR
         j["jobName"] = m.pedalTarget == (int) PedalJob::Bitrot ? "Bitrot: " + formatValue (P::BitrotPedal, engine.getParam (P::BitrotPedal))
                                                                : std::string (names[std::clamp (m.pedalTarget, 0, 3)]);
     }
+    if (m.morphActive) { j["jobName"] = "Morph"; j["morph"] = std::round (m.morph * 1000) / 1000; j["jobv"] = std::max (0.0f, std::round (m.morph * 1000) / 1000); j["jobOn"] = m.morph >= 0.0f; }
+    j["dig"] = std::round (s->digNow * 100) / 100;
     if (s->watchSplit && (s->watchLive || s->watchGliding)) { j["jobv"] = std::round (s->watchNow * 1000) / 1000; j["jobOn"] = true; }
     j["watch"] = { { "on", watchConnected() }, { "live", s->watchLive }, { "motion", (int) std::lround (value (P::WatchMotion)) } };
     j["rig"] = m.rig;
@@ -2392,12 +2653,15 @@ void Controller::handleMessageInner (const std::string& line, const std::functio
     else if (t == "pedal")   // the phone's bar
     {
         if (s->rig == 1) engine.setMelt (m.value ("v", 0.0f));
+        else if (engine.morphing()) engine.setMorph (m.value ("v", 0.0f));   // Morph: the bar blends like the pedal
         else engine.setJob ((PedalJob) engine.meters().pedalTarget, m.value ("v", 0.0f));
     }
     else if (t == "fw") reply (firmwareMessage (line));
     else if (t == "file") reply (fileMessage (line));
     else if (t == "proj") { if (onProjector) onProjector (line); }
     else if (t == "default") reply (defaultMessage (line));
+    else if (t == "move") reply (moveMessage (line));
+    else if (t == "morph") reply (morphMessage (line));
     else if (t == "takeInfo" || t == "listenList" || t == "listenGet" || t == "listenUse") reply (listenMessage (line));
     else if (t == "listen")
     {

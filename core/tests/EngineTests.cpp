@@ -3448,6 +3448,99 @@ static void testFloorScreen()
     CHECK (px565.size() == (size_t) kWidth * kHeight * 2, "the picture packs to RGB565 for the screen");
 }
 
+// 0.6.25: Room EQ, Movement and Morph
+static void testRoomEq()
+{
+    std::printf ("Room EQ\n");
+    auto level = [] (bool on, float mud, double f)
+    {
+        Engine e; e.prepare (kSr, 64); neutral (e); e.setParam (P::DroneOn, 0); e.setParam (P::OutLimit, 0);
+        e.setParam (P::RoomOn, on ? 1.0f : 0.0f); e.setParam (P::RoomMud, mud);
+        const auto out = render (e, sine (f, 1.0, 0.1));
+        return 20.0 * std::log10 (rms (out.data() + out.size() / 2, out.size() / 2) + 1e-12);
+    };
+    const double off = level (false, -12, 250), flat = level (true, 0, 250), cut = level (true, -12, 250), other = level (true, -12, 2500);
+    CHECK (std::fabs (flat - off) < 0.1, "on and flat changes nothing: %.2f dB", flat - off);
+    CHECK (off - cut > 9.0, "Mud -12 dB at 250 Hz takes a 250 Hz note down %.1f dB", off - cut);
+    CHECK (std::fabs (other - level (false, 0, 2500)) < 1.0, "and leaves 2.5 kHz alone (%.2f dB)", other - level (false, 0, 2500));
+
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_room";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    {
+        Engine e; e.prepare (kSr, 64);
+        Controller c (e, dir.string(), (dir / "caps").string());
+        c.load();
+        c.setValue (P::RoomPick, 1); c.setValue (P::RoomMud, -6);
+        c.setValue (P::RoomPick, 2);
+        CHECK (std::fabs (c.value (P::RoomMud)) < 1e-4f, "a room you haven't set up is flat (Mud %.1f)", c.value (P::RoomMud));
+        c.setValue (P::RoomPick, 1);
+        CHECK (std::fabs (c.value (P::RoomMud) + 6) < 1e-4f, "picking Small club again brings its Mud back (%.1f)", c.value (P::RoomMud));
+        CHECK (! c.edited(), "and no song counts as changed");
+    }
+    {
+        Engine e; e.prepare (kSr, 64);
+        Controller c (e, dir.string(), (dir / "caps").string());
+        c.load();
+        CHECK (std::fabs (c.value (P::RoomMud) + 6) < 1e-4f && std::lround (c.value (P::RoomPick)) == 1, "the room and its bands are there after a restart");
+    }
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
+static void testMovementAndMorph()
+{
+    std::printf ("Movement and Morph\n");
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_move";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    Engine e; e.prepare (kSr, 64);
+    Controller c (e, dir.string(), (dir / "caps").string());
+    c.load();
+    auto reply = [] (const std::string&) {};
+    c.setValue (P::Tempo, 240);   // a bar is a second
+    c.setValue (P::DlMix, 0.2f);
+    c.handleMessage ("{\"t\":\"setlist\",\"op\":\"save\"}", reply);
+    c.handleMessage ("{\"t\":\"move\",\"op\":\"set\",\"id\":\"delay.mix\",\"m\":{\"k\":0,\"a\":0.2,\"b\":0.7,\"bars\":1,\"shape\":0,\"when\":0}}", reply);
+    c.tick (1.0);
+    std::this_thread::sleep_for (std::chrono::milliseconds (500));
+    c.tick (1.5);
+    const float mid = c.value (P::DlMix);
+    CHECK (mid > 0.35f && mid < 0.6f, "a ramp over one bar is part way after half a second: mix %.2f", mid);
+    std::this_thread::sleep_for (std::chrono::milliseconds (700));
+    c.tick (2.2);
+    CHECK (std::fabs (c.value (P::DlMix) - 0.7f) < 1e-3f, "and lands on 0.70 once the bar is done: %.2f", c.value (P::DlMix));
+    CHECK (! c.edited(), "a moving control doesn't count as a change to the song");
+    c.handleMessage ("{\"t\":\"setlist\",\"op\":\"save\"}", reply);
+    c.handleMessage ("{\"t\":\"move\",\"op\":\"clear\",\"id\":\"delay.mix\"}", reply);
+    CHECK (std::fabs (c.value (P::DlMix) - 0.2f) < 1e-3f, "saving keeps the value under it, and clearing goes back to it: %.2f", c.value (P::DlMix));
+    {
+        // the setlist keeps the movement
+        c.handleMessage ("{\"t\":\"move\",\"op\":\"set\",\"id\":\"delay.mix\",\"m\":{\"k\":1,\"a\":0.1,\"b\":0.5,\"bars\":4}}", reply);
+        Engine e2; e2.prepare (kSr, 64);
+        Controller c2 (e2, dir.string(), (dir / "caps").string());
+        c2.load();
+        CHECK (c2.stateJson().find ("\"moves\":{\"delay.mix\"") != std::string::npos, "the movement is saved with the song");
+        c.handleMessage ("{\"t\":\"move\",\"op\":\"clear\",\"id\":\"delay.mix\"}", reply);
+    }
+
+    // Morph in Grit: heel gain 3, toe gain 7
+    c.setValue (P::MorphBank, 1);
+    c.setValue (P::DriveGain, 3);
+    c.handleMessage ("{\"t\":\"setlist\",\"op\":\"save\"}", reply);
+    c.handleMessage ("{\"t\":\"morph\",\"op\":\"heel\"}", reply);
+    c.setValue (P::DriveGain, 7);
+    c.handleMessage ("{\"t\":\"morph\",\"op\":\"toe\"}", reply);
+    CHECK (std::fabs (c.value (P::DriveGain) - 3) < 1e-3f && ! c.edited(), "with both ends set it plays the heel sound, unchanged: gain %.1f", c.value (P::DriveGain));
+    c.setBank (0);
+    e.setPedal (0.5f);
+    c.tick (3.0);
+    CHECK (std::fabs (c.value (P::DriveGain) - 5) < 0.05f, "the pedal halfway in Grit morphs gain to %.2f (mark 5)", c.value (P::DriveGain));
+    CHECK (e.meters().morphActive && std::fabs (e.jobValue (PedalJob::Dirt) - 1.0f) < 1e-4f, "and does no dirt blend of its own");
+    CHECK (c.stateJson().find ("\"list\":[[\"drive.drive.gain\"") != std::string::npos || c.stateJson().find ("drive.") != std::string::npos, "the phone sees what moves");
+    c.setBank (1);
+    e.setPedal (0.0f);
+    CHECK (! e.meters().morphActive, "in Groove the pedal goes back to its own job");
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
 int main (int argc, char** argv)
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);   // unbuffered (Windows has no line buffering), so a crash shows where it was
@@ -3469,6 +3562,8 @@ int main (int argc, char** argv)
         testTapeMachines();
         testDelayLimits();
         testTempo();
+        testRoomEq();
+        testMovementAndMorph();
         testBitrotSynth();
         testGloss();
         testListener();

@@ -61,6 +61,7 @@ var KS = (function () {
         S.maxSongs = m.maxSongs; S.captures = m.captures || []; S.capture = m.capture; S.captureFile = m.captureFile; S.spaces = m.spaces || []; S.space = m.space || ''; S.spaceFile = m.spaceFile || '';
         S.namAvailable = m.namAvailable; S.footswitch = m.footswitch; S.audio = m.audio; S.keeperLive = m.keeperLive; S.wifi = m.wifi || null; S.powerCan = !!m.powerCan;
         S.kal = m.kal || { on: false, loaded: '', pick: 0, installed: [], gigLock: false };
+        S.moves = m.moves || {}; S.morph = m.morph || { heel: false, toe: false, list: [] };
         if (!S.kal.loaded) { S.kalParams = []; S.kalId = ''; }
         else if (S.kal.loaded !== S.kalId) send({ t: 'kalParams' });
         tunerState(m.tuner);
@@ -784,6 +785,161 @@ var KS = (function () {
     else { var top = document.querySelector('.screen .top'); if (top) top.insertAdjacentHTML('afterend', html); }
   }
   function ago(sec) { return sec < 0 ? 'never' : sec < 60 ? sec + ' s ago' : Math.round(sec / 60) + ' min ago'; }
+  // ---------------------------------------------------------------- Movement, Morph, Room EQ (0.6.25)
+  var WAVE_ICON = '<svg class="wavei" width="16" height="10" viewBox="0 0 16 10" aria-hidden="true"><path d="M1 5 Q4.5 0 8 5 T15 5" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round"/></svg>';
+  var MV_KIND = ['RAMP', 'WAVE', 'YOUR PLAYING'], MV_BARS = [2, 4, 8, 16, 32];
+  var MV_SHAPE = ['Straight', 'Swell', 'Late rush'], MV_WHEN = ['Once a part', 'Loop', 'There and back'];
+  var MV_FOLLOW = ['Every note', 'Smoothly', 'Slowly'], MV_REACH = ['A little harder', 'Hard', 'Really hard'];
+  function moving(id) { return !!(S.moves && S.moves[id]); }
+  function moduleMoving(mod) { for (var id in (S.moves || {})) if (S.params[id] && S.params[id].module === mod) return true; return false; }
+  function moveWords(id) {
+    var mv = S.moves[id], p = S.params[id]; if (!mv || !p) return '';
+    var a = fmt(id, mv.a), b = fmt(id, mv.b);
+    if (mv.k === 2) return p.label + ' follows your playing, ' + a + ' to ' + b;
+    if (mv.k === 1) return p.label + ' sways ' + a + ' to ' + b + ' every ' + mv.bars + ' bars';
+    return p.label + ' ramps ' + a + ' to ' + b + ' over ' + mv.bars + ' bars' + (mv.when === 1 ? ', looping' : mv.when === 2 ? ', there and back' : '');
+  }
+  function moduleTitle(mod) { for (var k = 0; k < S.modules.length; k++) if (S.modules[k].id === mod) return S.modules[k].title; return mod; }
+  // long press a number on an effect page to give it movement
+  var pressTimer = null, pressFired = false;
+  document.addEventListener('pointerdown', function (e) {
+    var b = e.target.closest && e.target.closest('.fbtn[data-flip]');
+    pressFired = false; clearTimeout(pressTimer);
+    if (!b || S.screen !== 'module' || kud() || kalOn()) return;
+    pressTimer = setTimeout(function () { pressFired = true; openMove(b.dataset.flip); if (navigator.vibrate) navigator.vibrate(20); }, 480);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { document.addEventListener(ev, function () { clearTimeout(pressTimer); }); });
+  document.addEventListener('click', function (e) { if (pressFired) { pressFired = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  function openMove(id) {
+    var p = S.params[id]; if (!p) return;
+    var mv = S.moves && S.moves[id], v = val(id);
+    var other = fromPos(p, Math.min(1, toPos(p, v) + 0.5)); if (Math.abs(other - v) < 1e-6) other = fromPos(p, Math.max(0, toPos(p, v) - 0.5));
+    S.moveSel = id;
+    S.moveDraft = mv ? JSON.parse(JSON.stringify(mv)) : { k: 0, a: v, b: other, bars: 8, shape: 1, when: 0, follow: 1, reach: 1 };
+    S.sel = null; S.save = null; S.guide = false;
+    moveSheet();
+  }
+  function segRow(key, opts, cur, values) {
+    return '<div class="seg" style="grid-template-columns:repeat(' + opts.length + ',minmax(0,1fr))">' + opts.map(function (o, i) {
+      var v = values ? values[i] : i;
+      return '<button type="button" class="' + (cur === v ? 'on' : '') + '" data-mv="' + key + '" data-v="' + v + '">' + esc(String(o)) + '</button>';
+    }).join('') + '</div>';
+  }
+  function moveCurve(d) {
+    if (d.k === 2) return '<div class="digbox"><span style="display:flex;justify-content:space-between"><span class="label">Your playing now</span><span class="small" id="digVal"></span></span>' +
+      '<div class="bar" style="height:12px"><div id="digBar" style="height:12px;width:0%;background:linear-gradient(90deg,#5DCAA5,#F0997B)"></div></div>' +
+      '<span style="display:flex;justify-content:space-between;font-size:12px;color:#8A847A"><span>Soft</span><span>Dig in</span></span></div>';
+    var pts = [], i, x, t;
+    for (i = 0; i <= 40; i++) {
+      t = i / 40;
+      if (d.k === 1) x = 0.5 - 0.5 * Math.cos(2 * Math.PI * t * 2);
+      else { var u = d.when === 0 ? Math.min(1, t * 1.5) : d.when === 1 ? (t * 2) % 1 : (function (q) { q = (t * 2) % 2; return q > 1 ? 2 - q : q; })();
+        x = d.shape === 0 ? u : d.shape === 1 ? u * u * (3 - 2 * u) : u * u * u; }
+      pts.push((4 + t * 342).toFixed(1) + ' ' + (70 - x * 58).toFixed(1));
+    }
+    return '<svg width="100%" height="78" viewBox="0 0 350 78" preserveAspectRatio="none" role="img" aria-label="How it moves" style="border-radius:8px;background:#121215">' +
+      '<path d="M' + pts.join(' L') + '" fill="none" stroke="#6FA8FF" stroke-width="3" stroke-linecap="round"/></svg>';
+  }
+  function moveSheet() {
+    var id = S.moveSel, p = S.params[id], d = S.moveDraft;
+    if (!id || !p || !d) { sheetEl.hidden = true; return; }
+    var end = function (key, label) {
+      return '<div class="mvend"><span class="small">' + label + '</span><div class="mvval"><button type="button" class="step" data-mvstep="' + key + '" data-d="-1" aria-label="' + label + ' down">−</button>' +
+        flip(fmt(id, d[key])) + '<button type="button" class="step" data-mvstep="' + key + '" data-d="1" aria-label="' + label + ' up">+</button></div></div>';
+    };
+    sheetEl.hidden = false;
+    sheetEl.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><span style="display:flex;flex-direction:column">' +
+        '<span class="label">Movement on</span><span style="font-size:22px;font-weight:700;letter-spacing:.06em">' + esc((moduleTitle(p.module) + ' · ' + p.label).toUpperCase()) + '</span></span>' +
+        '<button type="button" class="back" data-act="moveDone" style="min-height:44px;font-weight:700">Done</button></div>' +
+      segRow('k', MV_KIND, d.k) + moveCurve(d) +
+      '<div class="pair">' + end('a', d.k === 2 ? 'Playing softly' : 'From') + end('b', d.k === 2 ? 'Digging in' : 'To') + '</div>' +
+      (d.k === 2 ? '<span class="label">Follows</span>' + segRow('follow', MV_FOLLOW, d.follow) + '<span class="label">Digging in means</span>' + segRow('reach', MV_REACH, d.reach)
+        : '<span class="label">' + (d.k === 1 ? 'Each sway takes' : 'Over') + '</span>' + segRow('bars', MV_BARS.map(function (b) { return b + ' bars'; }), d.bars, MV_BARS) +
+          (d.k === 0 ? '<span class="label">Shape</span>' + segRow('shape', MV_SHAPE, d.shape) + '<span class="label">When</span>' + segRow('when', MV_WHEN, d.when) : '')) +
+      '<span class="small">' + (d.k === 2 ? 'Keystone learns the level you usually play at, so hard means hard for you, now.' : 'In the song\'s tempo, ' + fmt('tempo.bpm') + ' BPM. A new part starts it again from the top.') +
+        ' Saved with ' + esc(labelOf(S.current)) + ' straight away.</span>' +
+      (moving(id) ? '<button type="button" class="back" data-act="moveClear" style="color:#F0997B;font-weight:700;min-height:44px;align-self:flex-start">Remove movement</button>' : '');
+  }
+  function moveStep(key, dir) {
+    var p = S.params[S.moveSel], d = S.moveDraft; if (!p || !d) return;
+    var v = d[key], st = stepOf(p);
+    if (st) v = Math.round((v + dir * st) / st) * st; else v = fromPos(p, toPos(p, v) + dir * 0.02);
+    d[key] = Math.max(p.min, Math.min(p.max, v));
+    moveSheet();
+  }
+  function moveClose() { S.moveSel = null; S.moveDraft = null; sheetEl.hidden = true; render(true); }
+
+  // Tone: what moves in this part
+  function movingCard() {
+    var ids = Object.keys(S.moves || {}).filter(function (id) { return S.params[id]; });
+    if (!ids.length) return '';
+    return '<section class="card" style="padding:12px;gap:8px"><span class="label">Moving in this part</span>' + ids.map(function (id) {
+      return '<button type="button" class="mvrow" data-module="' + S.params[id].module + '">' + WAVE_ICON + '<span>' + esc(moduleTitle(S.params[id].module) + ': ' + moveWords(id)) + '</span>' + ICON.chev + '</button>';
+    }).join('') + '</section>';
+  }
+
+  // Morph: on the Expression pedal page
+  function morphCard() {
+    var mb = Math.round(val('morph.bank')), mo = S.morph || { heel: false, toe: false, list: [] };
+    var here = mb > 0 && mb - 1 === S.bank, pos = S.meter.morph;
+    var rows = (mo.list || []).map(function (r) {
+      var p = S.params[r[0]]; if (!p) return '';
+      return '<div class="mrow"><span>' + esc(moduleTitle(p.module) + ' ' + p.label.toLowerCase()) + '</span><b>' + esc(fmt(r[0], r[1])) + '</b><span class="small">›</span><b>' + esc(fmt(r[0], r[2])) + '</b></div>';
+    }).join('');
+    var seg = '<div class="seg" style="grid-template-columns:repeat(4,minmax(0,1fr))">' + ['Off', 'Grit', 'Groove', 'Glow'].map(function (n, i) {
+      return '<button type="button" class="' + (mb === i ? 'on' : '') + '" data-set="morph.bank" data-v="' + i + '">' + n + '</button>'; }).join('') + '</div>';
+    return '<section class="card" style="gap:10px"><h2 class="label">Morph: the pedal blends two sounds in</h2>' + seg +
+      (mb ? '<span class="small">In ' + BANKS[mb - 1].name + ' the pedal blends this song\'s heel sound into its toe sound.' + (here ? '' : ' Go to ' + BANKS[mb - 1].name + ' to hear it.') + '</span>'
+          : '<span class="small">Pick a bank above and the pedal blends a heel sound into a toe sound there, in place of its usual job.</span>') +
+      (here ? '<div><div class="bar" style="height:12px"><div id="morphBar" style="height:12px;width:' + Math.max(0, (pos || 0) * 100) + '%;background:linear-gradient(90deg,#4B57FF,#F0997B)"></div></div>' +
+        '<div class="zones" style="margin-top:4px"><span>HEEL SOUND</span><span></span><span>TOE SOUND</span></div></div>' : '') +
+      '<div class="pair"><button type="button" class="wide" data-act="morphHeel" style="border:2px solid #4B57FF;background:none;color:#8C94FF">' + (mo.heel ? 'HEEL SET · AGAIN' : 'SET HEEL FROM NOW') + '</button>' +
+      '<button type="button" class="wide" data-act="morphToe" style="border:2px solid #F0997B;background:none;color:#F0997B">' + (mo.toe ? 'TOE SET · AGAIN' : 'SET TOE FROM NOW') + '</button></div>' +
+      (rows ? '<div class="mlist"><div class="mrow" style="min-height:24px;border:none"><span class="label">What moves</span><span class="label" style="text-align:center">Heel</span><span></span><span class="label" style="text-align:center">Toe</span></div>' + rows + '</div>'
+        : '<span class="small">' + (mo.heel && mo.toe ? 'Heel and toe are the same sound: change something, then set the toe again.' : 'Get a sound you like and set the heel. Change what you want, then set the toe.') + '</span>') +
+      '<span class="small">Saved with this song. Only the numbers that differ move. Effects you switch off stay off.</span>' +
+      (mo.heel || mo.toe ? '<button type="button" class="back" data-act="morphClear" style="color:#F0997B;font-weight:700;min-height:44px;align-self:flex-start">Clear the morph</button>' : '') + '</section>';
+  }
+
+  // Room EQ: the curve the bands make, drawn from the same filters the engine uses
+  function roomCurve() {
+    var sr = 48000, bands = [];
+    var lc = val('room.lowCut');
+    function biq(type, f, q, db) {
+      var A = Math.pow(10, db / 40), w = 2 * Math.PI * f / sr, c = Math.cos(w), s = Math.sin(w), a = s / (2 * q), r;
+      if (type === 'hp') r = [(1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + a, -2 * c, 1 - a];
+      else if (type === 'pk') r = [1 + a * A, -2 * c, 1 - a * A, 1 + a / A, -2 * c, 1 - a / A];
+      else {
+        var sq = 2 * Math.sqrt(A) * (s / 2 * Math.SQRT2), lo = type === 'ls';
+        r = lo ? [A * ((A + 1) - (A - 1) * c + sq), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sq), (A + 1) + (A - 1) * c + sq, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sq]
+               : [A * ((A + 1) + (A - 1) * c + sq), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sq), (A + 1) - (A - 1) * c + sq, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sq];
+      }
+      bands.push(r);
+    }
+    if (lc > 21) biq('hp', lc, 0.707, 0);
+    biq('ls', 80, 0, val('room.bass')); biq('pk', val('room.mudHz'), 1.1, val('room.mud')); biq('pk', 1200, 0.9, val('room.bite')); biq('hs', 5000, 0, val('room.top'));
+    function magDb(f) {
+      var w = 2 * Math.PI * f / sr, total = 0;
+      bands.forEach(function (b) {
+        var nr = b[0] + b[1] * Math.cos(w) + b[2] * Math.cos(2 * w), ni = -(b[1] * Math.sin(w) + b[2] * Math.sin(2 * w));
+        var dr = b[3] + b[4] * Math.cos(w) + b[5] * Math.cos(2 * w), di = -(b[4] * Math.sin(w) + b[5] * Math.sin(2 * w));
+        total += 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+      });
+      return total;
+    }
+    var pts = [];
+    for (var i = 0; i <= 60; i++) {
+      var f = 30 * Math.pow(8000 / 30, i / 60), db = Math.max(-15, Math.min(9, magDb(f)));
+      pts.push((10 + i / 60 * 330).toFixed(1) + ' ' + (60 - db * 3.6).toFixed(1));
+    }
+    var on = val('room.on') > 0.5;
+    return '<svg width="100%" height="110" viewBox="0 0 350 116" preserveAspectRatio="none" role="img" aria-label="The Room EQ curve" style="border-radius:10px;background:#18181B">' +
+      '<line x1="10" y1="60" x2="340" y2="60" stroke="#262626"/><line x1="10" y1="38" x2="340" y2="38" stroke="#262626" stroke-dasharray="2 4"/><line x1="10" y1="82" x2="340" y2="82" stroke="#262626" stroke-dasharray="2 4"/>' +
+      '<path d="M' + pts.join(' L') + '" fill="none" stroke="' + (on ? '#6FA8FF' : '#8A847A') + '" stroke-width="3" stroke-linecap="round"/>' +
+      '<g font-size="10" fill="#8A847A"><text x="14" y="14">+6 dB</text><text x="14" y="110">-6</text><text x="58" y="110">100</text><text x="160" y="110">500</text><text x="226" y="110">1k</text><text x="300" y="110">5k Hz</text></g></svg>' +
+      (on ? '' : '<span class="small">Off: switch it on at the top. Your songs never change, whichever room you pick.</span>');
+  }
+
   // Rig's status rows, each tagged with the tile it lives under (0.6.23)
   var RIG_TILES = { keystone: 'Keystone', controls: 'Controls', connection: 'Connection', kal: 'Kaleidoscope', files: 'Files', updates: 'Updates' };
   function healthRows() {
@@ -911,7 +1067,7 @@ var KS = (function () {
       body = '<span class="label">Right now</span>' + rowList(mine) +
         '<span class="label" style="margin-top:4px">Set up</span><div class="group">' +
         setupRow('footswitches', 'Footswitch jobs', 'What each tap and hold does, learn the switches') +
-        setupRow('pedal', 'Expression pedal', 'Its job in each bank, calibrate') +
+        setupRow('pedal', 'Expression pedal', 'Its job in each bank, Morph, calibrate') +
         setupRow('bloom', 'Bloom sweep', 'What the pedal does in Glow') +
         setupRow('lights', 'Pedal lights', 'Note ripple, input meter, sleep') +
         setupRow('watch', 'Watch', 'Your wrist works the pedal') + '</div>' +
@@ -996,6 +1152,11 @@ var KS = (function () {
     if (kud()) {
       var mv = S.pedalDrag != null ? S.pedalDrag : (S.meter.melt || 0);
       return { job: 4, name: 'Melt', zones: ['Open', 'Warm', 'Melted'], v: mv, text: Math.round(mv * 100) + '%' };
+    }
+    var mb = Math.round(val('morph.bank'));
+    if (mb > 0 && mb - 1 === S.bank) {
+      var mp = S.pedalDrag != null ? S.pedalDrag : (S.meter.morph != null ? S.meter.morph : -1);
+      return { job: 5, name: 'Morph', zones: ['Heel sound', '', 'Toe sound'], v: Math.max(0, mp), text: mp < 0 ? 'Heel sound, move the pedal' : Math.round(mp * 100) + '%' };
     }
     var bitCfg = on('bitrot.on') ? BIT_PEDAL[Math.round(val('bitrot.pedal'))] : null;
     var m = S.meter, job = m.job != null ? m.job : [bitCfg ? 4 : 0, on('wah.on') ? 1 : 2, 3][S.bank];
@@ -1310,17 +1471,17 @@ var KS = (function () {
   }
   // Tone (0.6.23): the signal as a map. In, the full sound in order, the bottom end, Out.
   // How you play the rig (footswitches, the pedal, lights, the watch) lives in Rig, Controls.
-  var SETUP_MODS = { tempo: 1, footswitches: 1, pedal: 1, bloom: 1, watch: 1, lights: 1, recorder: 1 };
+  var SETUP_MODS = { tempo: 1, footswitches: 1, pedal: 1, bloom: 1, watch: 1, lights: 1, recorder: 1, room: 1 };
   var MOD_BANK = { drive: 0, bitrot: 0, gloss: 0, preamp: 0, filter: 1, wah: 1, dim: 1, grains: 2, delay: 2, reverb: 2 };
   function chip(m) {
     var st = moduleState(m).s, lit = st !== 'OFF' && st !== 'NO LIMIT' && st !== 'READY';
     var b = MOD_BANK[m.id], dot = b != null ? BANKS[b].col : m.id === 'drone' ? '#5DCAA5' : '#8A847A';
     return '<button type="button" class="chip' + (lit ? ' on' : '') + '" data-module="' + m.id + '"><span class="cn"><span class="cd" style="background:' + dot + '"></span>' + esc(m.title) + '</span>' +
-      '<span class="cs">' + esc(st) + '</span></button>';
+      '<span class="cs">' + esc(st) + (moduleMoving(m.id) ? ' ' + WAVE_ICON : '') + '</span></button>';
   }
   function toneEnd(m, lab) {
     if (!m) return '';
-    return '<button type="button" class="row toneend" data-module="' + m.id + '"><span class="label" style="width:44px">' + lab + '</span><span class="te"><span class="t">' + esc(m.title) + '</span><span class="s">' + esc(summary(m)) + '</span></span>' + ICON.chev + '</button>';
+    return '<button type="button" class="row toneend" data-module="' + m.id + '"><span class="label" style="width:' + (lab === 'Out' ? 30 : 44) + 'px">' + lab + '</span><span class="te"><span class="t">' + esc(m.title) + '</span><span class="s">' + esc(lab === 'Out' ? fmt('output.voicing') + ', ' + fmt('output.level') + ' dB' : summary(m)) + '</span></span>' + ICON.chev + '</button>';
   }
   function toneScreen() {
     var groups = routedModules();
@@ -1349,8 +1510,11 @@ var KS = (function () {
         '<span class="small">Dry</span>' + dry.map(chip).join('') + (dry.length < 2 ? '<span></span>' : '') +
         '<span class="small">Wet</span>' + wet.map(chip).join('') + (wet.length < 2 ? '<span></span>' : '') + '</div></section>' +
       (other.length ? '<section class="card" style="padding:12px;gap:8px"><span class="label">Also</span><div class="chips">' + other.map(chip).join('') + '</div></section>' : '') +
-      toneEnd(mod('output'), 'Out') +
-      '<span class="small" style="color:#8A847A">The dots show each effect\'s bank. Tap one to change it. Footswitch jobs, the pedal, lights and the watch live in Rig, Controls. Tempo is on Play.</span>' +
+      movingCard() +
+      '<div class="outs">' + toneEnd(mod('output'), 'Out') +
+      (mod('room') ? '<button type="button" class="row toneend" data-module="room"><span class="te"><span class="t">Room EQ</span><span class="s">' +
+        (val('room.on') > 0.5 ? esc(fmt('room.pick')) : 'Off') + '</span></span>' + ICON.chev + '</button>' : '') + '</div>' +
+      '<span class="small" style="color:#8A847A">The dots show each effect\'s bank, and a wave shows one that moves. Tap one to change it. Footswitch jobs, the pedal, lights and the watch live in Rig, Controls. Tempo is on Play.</span>' +
       nav('tone') + '</section>';
   }
 
@@ -1494,7 +1658,7 @@ var KS = (function () {
       }
     });
     if (flips.length) body += '<div class="flips">' + flips.map(function (p) {
-      return '<button type="button" class="fbtn' + (S.sel === p.id ? ' sel' : '') + '" data-flip="' + p.id + '">' + flip(fmt(p.id)) + '<span class="lb">' + esc(p.label) + '</span></button>';
+      return '<button type="button" class="fbtn' + (S.sel === p.id ? ' sel' : '') + (moving(p.id) ? ' moving' : '') + '" data-flip="' + p.id + '">' + flip(fmt(p.id)) + '<span class="lb">' + (moving(p.id) ? WAVE_ICON + ' ' : '') + esc(p.label) + '</span></button>';
     }).join('') + '</div>';
     return body;
   }
@@ -1521,7 +1685,7 @@ var KS = (function () {
       if (rest.length) {
         var names = rest.map(function (p) { return p.label; });
         var sub = names.slice(0, 5).join(', ') + (names.length > 5 ? ', and more' : '');
-        out += foldCard(S.module + '|' + sec, keep.length ? 'More ' + title.toLowerCase() : title, sub.charAt(0).toUpperCase() + sub.slice(1), rest.length, paramBody(rest, sec));
+        out += foldCard(S.module + '|' + sec, keep.length ? 'More ' + (title === title.toUpperCase() ? title : title.toLowerCase()) : title, sub.charAt(0).toUpperCase() + sub.slice(1), rest.length, paramBody(rest, sec));
       }
       return out;
     }).join('');
@@ -1620,12 +1784,16 @@ var KS = (function () {
         '<span class="small">CPU ' + (mt.cpu != null ? mt.cpu : '-') + '%' + (mt.light ? ', effects in light mode' : '') + '. Round trip ' + (mt.lat || '-') + ' ms.</span>' +
         '<span class="small">Version ' + esc(S.schema.version) + '</span></section>';
     }
+    if (mod === 'pedal' && list) list = list.filter(function (q) { return q.id !== 'morph.bank'; });
     var body = list ? renderParams(list) : '';
     var dc = defaultsCard(mod, m.title);
     if (dc) { if (S.defAck && S.defAck.module === mod) { S.fold = S.fold || {}; S.fold[mod + '|default'] = true; }
       extra += foldCard(mod + '|default', 'Your default', 'What new songs start with, and Reset', 0, dc.replace(/^<section class="card" style="gap:10px"><h2 class="label">[^<]*<\/h2>/, '').replace(/<\/section>$/, '')); }
     var from = moduleBack();
-    return '<section class="screen" style="gap:14px">' + header(m.title, from, right) + pre + body + extra + nav(from.id === 'rigsub' ? 'health' : from.id) + '</section>';
+    if (mod === 'pedal' && !kud()) { pre = morphCard() + foldCard('pedal|about', 'How the pedal works in each bank', 'Dirt blend, Bitrot, wah, volume, Bloom', 0, pre.replace(/^<section class="card"><h2 class="label">[^<]*<\/h2>/, '').replace(/<\/section>$/, '')); }
+    if (mod === 'room') pre = roomCurve() + pre;
+    var hint = !kud() && mod !== 'room' && paramsOf(mod).some(function (q) { return q.kind === 'flip' && !q.global; }) ? '<span class="small" style="margin-top:-6px">Long press a number to make it move by itself.</span>' : '';
+    return '<section class="screen" style="gap:14px">' + header(m.title, from, right) + hint + pre + body + extra + nav(from.id === 'rigsub' ? 'health' : from.id) + '</section>';
   }
   function moduleBack() {
     var f = S.moduleFrom;
@@ -1883,6 +2051,7 @@ var KS = (function () {
     if (S.sel) sheet();
     else if (S.save) saveSheet();
     else if (S.guide) guideSheet();
+    else if (S.moveSel) moveSheet();
     strip();
   }
 
@@ -1910,6 +2079,10 @@ var KS = (function () {
       updateTuner();
     } else if (S.screen === 'module' && S.module === 'output') {
       var il = document.getElementById('inLevel'); if (il) il.textContent = inputText();
+    } else if (S.screen === 'module' && S.moveSel) {
+      var dgb = document.getElementById('digBar'); if (dgb) dgb.style.width = Math.round((m.dig || 0) * 100) + '%';
+    } else if (S.screen === 'module' && S.module === 'pedal') {
+      var mbr = document.getElementById('morphBar'); if (mbr && m.morph != null) mbr.style.width = Math.max(0, m.morph * 100) + '%';
     } else if (S.screen === 'module' && S.module === 'bloom') {
       var b2 = document.getElementById('pedalBar'); if (b2) b2.style.width = (m.bloom * 100) + '%';
     }
@@ -2008,7 +2181,7 @@ var KS = (function () {
     if (screen === 'listen' && S.take && !S.pack) send({ t: 'listenList', take: S.take });
     if (S.screen === 'listen' && screen !== 'listen') stopListening();
     if (screen === 'health') updateCheck(false);
-    S.screen = screen; S.sel = null; S.save = null; S.guide = false; sheetEl.hidden = true; S.openRow = -1; S.renameRow = -1; S.confirmDel = -1; S.showCaptures = false; S.showSpaces = false;
+    S.screen = screen; S.sel = null; S.save = null; S.guide = false; S.moveSel = null; S.moveDraft = null; sheetEl.hidden = true; S.openRow = -1; S.renameRow = -1; S.confirmDel = -1; S.showCaptures = false; S.showSpaces = false;
     render();
   }
 
@@ -2018,6 +2191,8 @@ var KS = (function () {
     var d = t.dataset;
     if (d.go) return go(d.go);
     if (d.rig) { S.rigPage = d.rig; return go('rigsub'); }
+    if (d.mv) { if (S.moveDraft) { S.moveDraft[d.mv] = +d.v; moveSheet(); } return; }
+    if (d.mvstep) return moveStep(d.mvstep, +d.d);
     if (d.fold) { S.fold = S.fold || {}; S.fold[d.fold] = !S.fold[d.fold]; return render(true); }
     if (d.stomp) {
       // show the change at once; Keystone's answer confirms it
@@ -2061,6 +2236,11 @@ var KS = (function () {
       case 'saveOpen': S.sel = null; S.guide = false; S.save = { step: 'menu' }; saveSheet(); break;
       case 'guide': S.sel = null; S.save = null; S.guide = !S.guide; if (S.guide) guideSheet(); else sheetEl.hidden = true; break;
       case 'guideClose': S.guide = false; sheetEl.hidden = true; break;
+      case 'moveDone': if (S.moveSel && S.moveDraft) send({ t: 'move', op: 'set', id: S.moveSel, m: S.moveDraft }); moveClose(); break;
+      case 'moveClear': if (S.moveSel) send({ t: 'move', op: 'clear', id: S.moveSel }); moveClose(); break;
+      case 'morphHeel': send({ t: 'morph', op: 'heel' }); break;
+      case 'morphToe': send({ t: 'morph', op: 'toe' }); break;
+      case 'morphClear': send({ t: 'morph', op: 'clear' }); break;
       case 'saveClose': saveClose(); break;
       case 'saveBack': S.save = { step: S.save && S.save.step === 'confirm' ? 'pick' : 'menu' }; saveSheet(); break;
       case 'savePick': S.save = { step: 'pick' }; saveSheet(); break;
@@ -2327,6 +2507,7 @@ var KS = (function () {
     if (S.sel) { S.sel = null; sheetEl.hidden = true; render(true); return true; }
     if (S.save) { saveClose(); return true; }
     if (S.guide) { S.guide = false; sheetEl.hidden = true; return true; }
+    if (S.moveSel) { moveClose(); return true; }
     if (S.screen === 'module') { go(moduleBack().id); return true; }
     if (S.screen === 'rigsub' || S.screen === 'pairWatch') { go('health'); return true; }
     if (S.screen === 'listen') { go('take'); return true; }

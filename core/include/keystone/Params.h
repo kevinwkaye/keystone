@@ -332,7 +332,18 @@ struct ParamInfo
     P(FsACycle,       "fs.aCycle",       "Tap A in Grit", "footswitches","This song",  Choice, 0,    3,    0,    "",   "Edge and Drive|Off, Edge, Drive|Off and Edge|Off and Drive", None) \
     P(LightRipple,    "lights.ripple",   "Note ripple",   "lights",  "Pedal lights",   Toggle, 0,    1,    1,    "",   "",   Global) \
     P(LightMeter,     "lights.meter",    "Input meter",   "lights",  "Pedal lights",   Toggle, 0,    1,    1,    "",   "",   Global) \
-    P(LightSleep,     "lights.sleep",    "Sleep after",   "lights",  "Pedal lights",   Choice, 0,    3,    2,    "",   "Never|2 min|5 min|10 min", Global)
+    P(LightSleep,     "lights.sleep",    "Sleep after",   "lights",  "Pedal lights",   Choice, 0,    3,    2,    "",   "Never|2 min|5 min|10 min", Global) \
+    /* ---- Morph (0.6.25): the pedal blends the song's heel sound into its toe sound in one bank ---- */ \
+    P(MorphBank,      "morph.bank",      "Pedal morphs in","pedal",  "Morph",          Choice, 0,    3,    0,    "",   "Off|Grit|Groove|Glow", None) \
+    /* ---- Room EQ (0.6.25): after everything, every song, one per room ---- */ \
+    P(RoomOn,         "room.on",         "On",            "room",    "",               Toggle, 0,    1,    0,    "",   "",   Global) \
+    P(RoomPick,       "room.pick",       "Tonight's room","room",    "Room",           Choice, 0,    3,    0,    "",   "Rehearsal|Small club|PA|Spare", Global) \
+    P(RoomLowCut,     "room.lowCut",     "Low cut",       "room",    "EQ",             Flip,   20,   120,  20,   "Hz", "",   Global | Log) \
+    P(RoomBass,       "room.bass",       "Bass",          "room",    "EQ",             Flip,   -12,  6,    0,    "dB", "",   Global) \
+    P(RoomMud,        "room.mud",        "Mud",           "room",    "EQ",             Flip,   -12,  6,    0,    "dB", "",   Global) \
+    P(RoomBite,       "room.bite",       "Bite",          "room",    "EQ",             Flip,   -6,   6,    0,    "dB", "",   Global) \
+    P(RoomTop,        "room.top",        "Top",           "room",    "EQ",             Flip,   -12,  6,    0,    "dB", "",   Global) \
+    P(RoomMudHz,      "room.mudHz",      "Mud at",        "room",    "EQ",             Flip,   150,  500,  250,  "Hz", "",   Global | Log)
 // clang-format on
 
 enum class P : int

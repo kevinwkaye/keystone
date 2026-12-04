@@ -49,6 +49,8 @@ struct Meters
     float listenLevel = 0, listenHigh = 0, onsetStrength = 0;
     int onsets = 0;
     int notePc = -1;
+    bool morphActive = false;                    // the pedal morphs in the bank you're on (0.6.25)
+    float morph = -1;                            // where it is, -1 until it moves
     float noteClarity = 0;
 };
 
@@ -105,6 +107,11 @@ public:
     bool jobActive (PedalJob job) const { return job_ (job).active.load(); }
     float jobValue (PedalJob job) const { return job_ (job).value.load(); }
     void setBloom (float pos01) { setJob (PedalJob::Bloom, pos01); }
+    // Morph (0.6.25): in the bank the song picks, the pedal does no job of its own and the
+    // controller blends the song's heel sound into its toe sound from where it is
+    bool morphing() const;
+    float morphPosition() const { return morphPos.load(); }
+    void setMorph (float pos01) { morphPos.store (pos01 < 0.0f ? -1.0f : std::min (1.0f, pos01)); }
 
     // ---- the two rigs: Keystone (band) and Kuddle (home), both loaded ----
     // Switching crossfades in 50 ms. Keystone stops hearing the bass while Kuddle plays,
@@ -171,7 +178,7 @@ private:
     std::atomic<bool> watchOn { false }, watchBit { false }, watchMoving { false };
     std::atomic<float> watchRev { 0.0f }, watchCut { 1.0f };
     std::atomic<int> pedalBank { 0 }, lastTarget { -1 };
-    std::atomic<float> lastPedal { -1.0f }, cpuLoad { 0.0f };
+    std::atomic<float> lastPedal { -1.0f }, cpuLoad { 0.0f }, morphPos { -1.0f };
     std::atomic<int> rigNow { 0 };
     std::atomic<Recorder*> recorder { nullptr };
     std::atomic<bool> hostRecords { false };

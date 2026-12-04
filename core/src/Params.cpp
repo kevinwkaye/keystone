@@ -67,7 +67,7 @@ const ModuleInfo* moduleTable (int& count)
         { "grains", "Speckle", "Full sound", "Eleven effects, filter, mod and space" },
         { "delay", "Delay", "Full sound", "Twelve types, tape machine, tap" },
         { "reverb", "Reverb", "Full sound", "Twelve spaces, shimmer, your own impulses" },
-        { "pedal", "Pedal jobs", "Control", "Dirt blend or Bitrot, wah, volume, Bloom" },
+        { "pedal", "Pedal jobs", "Control", "Dirt blend or Bitrot, wah, volume, Bloom, Morph" },
         { "bloom", "Bloom sweep", "Control", "Grains then wash, per song" },
         { "watch", "Watch", "Control", "Hold C in Grit: your wrist works the pedal" },
         { "tempo", "Tempo", "Control", "Saved per song, tap on Play" },
@@ -75,6 +75,7 @@ const ModuleInfo* moduleTable (int& count)
         { "footswitches", "Footswitches", "Control", "Tap and hold jobs" },
         { "lights", "Pedal lights", "Control", "Note ripple, input meter, sleep" },
         { "output", "Output", "Control", "Level, limiter, amp or PA" },
+        { "room", "Room EQ", "Control", "Low cut, bass, mud, bite, top. Every song, one per room" },
         // Kuddle, the home rig, in playing order
         { "k.input", "Input", "Kuddle", "Gain and gate" },
         { "k.mute", "Mute", "Kuddle", "Flatwound and foam feel" },
