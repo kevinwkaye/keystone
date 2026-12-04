@@ -14,6 +14,15 @@ using namespace juce;
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI juce;
+    // a line at a time, and a stack trace if it crashes, so a crash shows where it happened
+    // (the intermittent ARM64 crash: buffered output made it look like the last pedal printed)
+    std::setvbuf (stdout, nullptr, _IOLBF, 0);
+    SystemStats::setApplicationCrashHandler ([] (void*)
+    {
+        std::fprintf (stderr, "CRASH in pedal_bench:\n%s\n", SystemStats::getStackBacktrace().toRawUTF8());
+        std::fflush (stderr);
+        std::_Exit (139);
+    });
     if (argc < 2) { std::printf ("pedal_bench <pedal folder> [report.md]\n"); return 2; }
     const File dir (File::getCurrentWorkingDirectory().getChildFile (argv[1]));
     const auto state = File::createTempFile ("pedalstate");

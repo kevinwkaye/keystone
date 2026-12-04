@@ -92,3 +92,6 @@ target_include_directories(pedal_bench PRIVATE src ${PROJECT_SOURCE_DIR}/core/in
 target_compile_definitions(pedal_bench PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1
     JUCE_PLUGINHOST_VST=0 JUCE_PLUGINHOST_AU=0 JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 target_link_libraries(pedal_bench PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
+if(UNIX AND NOT APPLE)
+    target_link_options(pedal_bench PRIVATE -rdynamic)   # names in the crash stack trace
+endif()
