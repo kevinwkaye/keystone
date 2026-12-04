@@ -97,6 +97,45 @@ if [ -d "$TK" ] && [ -n "$TDEV" ] && ls /dev/serial/by-id/ 2>/dev/null | grep -q
         log "Couldn't open the Trinkey's drive to update the pedal lights"
     fi
 fi
+# the power button (0.6.23): a push-to-make button on the Pi 5's J2 pads, beside the Pi's own
+# power button. Keystone reads it (the input group) and decides what a press means: hold 2 s to
+# shut down, three taps for the Wi-Fi. logind is told to leave the power key alone, so a knock
+# on the button doesn't shut the rig down. With the Pi off, a press turns it on (the Pi does that).
+if getent group input >/dev/null && ! id -nG keystone 2>/dev/null | grep -qw input; then
+    usermod -aG input keystone && log "Keystone can read the power button now (input group), restarting it once" \
+        && systemctl restart --no-block keystone
+fi
+LOGIND=/etc/systemd/logind.conf.d/keystone-power-button.conf
+WANT_LOGIND='# Keystone reads the power button itself (keystone/PowerKey.h)
+[Login]
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=ignore'
+if [ "$(cat "$LOGIND" 2>/dev/null)" != "$WANT_LOGIND" ]; then
+    mkdir -p "$(dirname "$LOGIND")"
+    printf '%s\n' "$WANT_LOGIND" > "$LOGIND"
+    systemctl reload systemd-logind >/dev/null 2>&1 || systemctl kill -s HUP systemd-logind >/dev/null 2>&1
+    log "The power button now goes to Keystone"
+fi
+# Shut down means everything off (0.6.23): a Pi 5 keeps its 3.3 V supply up after shutting down,
+# so the floor screen's backlight stayed on. POWER_OFF_ON_HALT=1 in the bootloader's settings
+# switches every output off; the power button still turns it back on. Takes effect from the next
+# restart of the Pi (the bootloader writes it then).
+if grep -q "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null && command -v rpi-eeprom-config >/dev/null; then
+    CURRENT="$(rpi-eeprom-config 2>/dev/null)"
+    PENDING=0
+    for f in /boot/firmware/pieeprom.upd /boot/pieeprom.upd; do [ -f "$f" ] && PENDING=1; done
+    if [ "$PENDING" = 0 ] && [ -n "$CURRENT" ] && ! echo "$CURRENT" | grep -q '^POWER_OFF_ON_HALT=1'; then
+        TMPCFG="$(mktemp)"
+        echo "$CURRENT" | grep -v '^POWER_OFF_ON_HALT=' > "$TMPCFG"
+        echo "POWER_OFF_ON_HALT=1" >> "$TMPCFG"
+        if rpi-eeprom-config --apply "$TMPCFG" >> "$LOG" 2>&1; then
+            log "Shut down now switches the Pi right off (POWER_OFF_ON_HALT=1), from the next restart"
+        else
+            log "Couldn't set POWER_OFF_ON_HALT=1 in the bootloader's settings"
+        fi
+        rm -f "$TMPCFG"
+    fi
+fi
 # the processor at full speed (0.6.21): the default governor lets the cores slow down when
 # they're quiet and speeds them up as work arrives, and the moment it takes to speed up can
 # make an audio block late. Set at each start, so it's back after every restart. The fan and

@@ -9,6 +9,7 @@
 #include "keystone/Engine.h"
 #include "keystone/Visuals.h"
 #include "keystone/ServiceButton.h"
+#include "keystone/PowerKey.h"
 
 #include "Analysis.h"
 #include "HevEyes.h"
@@ -1127,6 +1128,33 @@ static void testListener()
 // The projector's reactive layer (0.6.1): the scene map, the families, and what the bass and
 // the feet do to the picture.
 // The service button on the back (0.6.2): jobs on letting go, never from a press that won't end
+static void testPowerKey()
+{
+    std::printf ("\nPower button on J2\n");
+    using PK = ks::PowerKey;
+    {
+        PK k; k.press (10.0);
+        CHECK (k.tick (11.0) == PK::Action::None, "held 1 s: nothing yet");
+        CHECK (k.stage (11.0) == PK::Stage::Holding, "held 1 s: keep holding");
+        CHECK (k.tick (12.05) == PK::Action::Shutdown, "held 2 s: shut down, without waiting to let go");
+        CHECK (k.tick (13.0) == PK::Action::None, "still held: only once");
+        CHECK (k.release (13.5) == PK::Action::None, "letting go after: nothing more");
+    }
+    {
+        PK k; k.press (1.0);
+        CHECK (k.release (1.2) == PK::Action::None, "one tap: nothing");
+        CHECK (k.tick (5.0) == PK::Action::None, "one tap, then quiet: nothing");
+        k.press (6.0); k.release (6.1); k.press (6.5); k.release (6.6); k.press (7.0);
+        CHECK (k.release (7.1) == PK::Action::WifiReset, "three quick taps: the Wi-Fi reset");
+    }
+    {
+        PK k; k.press (1.0); k.release (1.1); k.press (2.5); k.release (2.6); k.press (2.9);
+        CHECK (k.release (3.0) == PK::Action::None, "taps too far apart: no reset");
+        k.press (4.0); k.release (5.2); k.press (5.4); k.release (5.5); k.press (5.7);
+        CHECK (k.release (5.8) == PK::Action::None, "a slow press breaks the taps up");
+    }
+}
+
 static void testServiceButton()
 {
     std::printf ("\nService button\n");
@@ -3446,6 +3474,7 @@ int main (int argc, char** argv)
         testListener();
         testVisuals();
         testServiceButton();
+        testPowerKey();
         testBitrotLevel();
         testBitrotSteady();
     testOffMeansOff();

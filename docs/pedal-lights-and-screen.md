@@ -80,7 +80,17 @@ Press the Beret onto the Pi's 40-pin header with the Pi off. Clip the EYESPI cab
 
 The Beret also uses GPIO 5, 6 and 13 for its own buttons and switch, and GPIO 17 and 24 for e-ink and touch pins. Keystone uses none of them.
 
-### The service button through the Beret
+### The power button on J2 (0.6.23)
+
+One button turns Keystone on, shuts it down and resets the Wi-Fi. It's wired to the Pi 5's J2 pads, which sit between the RTC battery connector and the board edge and do the same as the Pi's own power button. The button must be push-to-make (normally open, a momentary switch): a push-to-break switch such as the FH60Q would hold the Pi's power button down and the Pi would force itself off. Solder a wire to each J2 pad (or a two-pin header), and the other ends to the button's two tabs, either way round. No resistor.
+
+- Off: press once and the Pi starts.
+- On: hold 2 s to shut down (the toast says KEEP HOLDING, then the goodbye sweep plays and everything goes dark). Three quick taps switch Keystone's Wi-Fi off, so the Pi goes back onto your hotspot. A single press does nothing.
+- Holding 5 s or more makes the Pi force itself off, unsaved. That's the Pi's own hardware: use it only if Keystone has stopped answering.
+
+Keystone reads the button as the Pi's pwr_button input (the input group), and keystone-maintain.sh tells logind to leave the power key alone and sets POWER_OFF_ON_HALT=1 in the bootloader's settings, so shutting down switches every output off (the floor screen went dark only after this). That setting takes effect after the Pi has restarted once.
+
+### The service button through the Beret (before 0.6.23)
 
 The Beret covers the whole header, so the service button plugs into its STEMMA QT socket with a STEMMA QT to male jumper cable: the switch's two wires onto the yellow (SCL, GPIO 3) and black (ground) ends, either way round. Leave the red (3.3 V) and blue (SDA) ends unused and taped over. Keystone reads GPIO 3 with the pull-up on. Keep I2C switched off, or the I2C driver claims GPIO 3 and the Health row says so.
 

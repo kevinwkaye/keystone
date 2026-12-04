@@ -28,6 +28,8 @@
 #include "SystemHealth.h"
 #include "Projector.h"
 #include "ServicePin.h"
+#include "PowerKeyInput.h"
+#include "keystone/PowerKey.h"
 #include "SystemdWatchdog.h"
 #include "Report.h"
 #include "keystone/ServiceButton.h"
@@ -873,7 +875,7 @@ private:
         }
         controller->tick (now);
         // the service button on the back, 20 times a second (0.6.2)
-        if (++serviceTick >= 5) { serviceTick = 0; tickServiceButton (now); }
+        if (++serviceTick >= 5) { serviceTick = 0; tickServiceButton (now); tickPowerKey (now); }
         flush();
         // the pedal's lights about 50 times a second (Song mode's fade and the tuner want it
         // smooth), the floor screen about 25
@@ -1202,21 +1204,50 @@ private:
             }
             serviceStage = stage;
         }
-        if (action == SB::Action::Shutdown)
+        if (action == SB::Action::Shutdown) shutDownFromButton ("Service button");
+        else if (action == SB::Action::WifiReset) wifiResetFromButton ("Service button");
+    }
+
+    void shutDownFromButton (const String& which)
+    {
+        if (goodbyeAt >= 0) return;   // already on its way
+        Logger::writeToLog (which + ": shutting the Pi down");
+        controller->notify ("SHUTTING DOWN");
+        // the lights say goodbye first (0.6.22), then the Pi goes off
+        goodbyeAt = Time::getMillisecondCounterHiRes() * 0.001;
+        Timer::callAfterDelay ((int) (ks::lights::kGoodbyeFor * 1000) + 100, [this] { askPower ("off"); });
+    }
+
+    void wifiResetFromButton (const String& which)
+    {
+        // Keystone's own network off: the Pi goes back onto the networks it knows, your hotspot
+        Logger::writeToLog (which + ": Wi-Fi reset, Keystone's network off");
+        controller->handleMessage (R"({"t":"wifi","on":false})", [] (const std::string&) {});
+        controller->notify ("BACK ON YOUR HOTSPOT");
+    }
+
+    // the power button on J2 (0.6.23): hold 2 s to shut down, three quick taps for the Wi-Fi.
+    // Turning the Pi on is the Pi's own hardware.
+    void tickPowerKey (double now)
+    {
+        for (const auto& e : powerKeyInput.poll (now))
         {
-            Logger::writeToLog ("Service button: shutting the Pi down");
-            controller->notify ("SHUTTING DOWN");
-            // the lights say goodbye first (0.6.22), then the Pi goes off
-            goodbyeAt = Time::getMillisecondCounterHiRes() * 0.001;
-            Timer::callAfterDelay ((int) (ks::lights::kGoodbyeFor * 1000) + 100, [this] { askPower ("off"); });
+            if (e.down) { powerKey.press (now); lastFsTime = now; }
+            else if (powerKey.release (now) == ks::PowerKey::Action::WifiReset) wifiResetFromButton ("Power button");
         }
-        else if (action == SB::Action::WifiReset)
+        if (powerKeyInput.found() != powerKeyWasFound)
         {
-            // Keystone's own network off: the Pi goes back onto the networks it knows, your hotspot
-            Logger::writeToLog ("Service button: Wi-Fi reset, Keystone's network off");
-            controller->handleMessage (R"({"t":"wifi","on":false})", [] (const std::string&) {});
-            controller->notify ("BACK ON YOUR HOTSPOT");
+            powerKeyWasFound = powerKeyInput.found();
+            Logger::writeToLog (powerKeyWasFound ? "Power button: listening (hold 2 s to shut down, three taps for the Wi-Fi)"
+                                                 : "Power button: " + powerKeyInput.problem);
         }
+        const auto stage = powerKey.stage (now);
+        if (stage != powerKeyStage)
+        {
+            if (stage == ks::PowerKey::Stage::Holding) controller->notify ("KEEP HOLDING TO SHUT DOWN");
+            powerKeyStage = stage;
+        }
+        if (powerKey.tick (now) == ks::PowerKey::Action::Shutdown) shutDownFromButton ("Power button");
     }
 
     // keystone-power.path sees power.json and shuts the Pi down or restarts it as root
@@ -1224,6 +1255,7 @@ private:
     void askPower (const String& what)
     {
         flush();
+        screen.stop (true);   // dark and asleep before the Pi goes (0.6.23)
        #if JUCE_LINUX
         DynamicObject::Ptr p (new DynamicObject());
         p->setProperty ("do", what);
@@ -1291,6 +1323,10 @@ private:
     Time lastPedalFileTime;
     ServicePin servicePin;
     ks::ServiceButton serviceButton;
+    PowerKeyInput powerKeyInput;
+    ks::PowerKey powerKey;
+    ks::PowerKey::Stage powerKeyStage = ks::PowerKey::Stage::Idle;
+    bool powerKeyWasFound = false;
     ks::ServiceButton::Stage serviceStage = ks::ServiceButton::Stage::Idle;
     int serviceTick = 0;
     String serviceProblemLogged;

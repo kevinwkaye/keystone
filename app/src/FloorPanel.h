@@ -54,7 +54,9 @@ public:
 #endif
     }
 
-    void stop()
+    // holdDark: keep hold of the backlight line (low) after stopping, so the backlight stays off
+    // until Keystone ends, for shutting down (the board's own pull-up lights it once it's let go)
+    void stop (bool holdDark = false)
     {
         if (! running) return;
         {
@@ -64,12 +66,15 @@ public:
         wake.notify_all();
         if (thread.joinable()) thread.join();
 #if defined(__linux__)
-        // dark on the way out
+        // dark on the way out: black, the panel's display off and asleep, the backlight off
+        // (0.6.23: the panel kept its picture after the Pi shut down)
         std::vector<uint8_t> black ((size_t) ks::floor::kWidth * ks::floor::kHeight * 2, 0);
         sendRows (black, 0, ks::floor::kHeight - 1);
+        command (0x28);   // display off
+        command (0x10);   // sleep in
         setLine (kBacklight, false);
 #endif
-        closeHardware();
+        if (! holdDark) closeHardware();
     }
 
     bool ready() const { return running; }
