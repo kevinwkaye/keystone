@@ -16,7 +16,7 @@ int main (int argc, char** argv)
     ScopedJuceInitialiser_GUI juce;
     // a line at a time, and a stack trace if it crashes, so a crash shows where it happened
     // (the intermittent ARM64 crash: buffered output made it look like the last pedal printed)
-    std::setvbuf (stdout, nullptr, _IOLBF, 0);
+    std::setvbuf (stdout, nullptr, _IONBF, 0);   // unbuffered (Windows refuses _IOLBF with no buffer)
     SystemStats::setApplicationCrashHandler ([] (void*)
     {
         std::fprintf (stderr, "CRASH in pedal_bench:\n%s\n", SystemStats::getStackBacktrace().toRawUTF8());
