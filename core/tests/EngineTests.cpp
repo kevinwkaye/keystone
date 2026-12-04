@@ -1989,6 +1989,17 @@ static void testController()
         tap (1);
         CHECK (c.value (P::BitrotOn) != br, "then tap B is Bitrot again");
         tap (1);
+        // a stomp across both with B landing 180 ms after A still arms it (0.6.26)
+        const float dv2 = c.value (P::DriveVoice), br2 = c.value (P::BitrotOn);
+        c.footswitchPress (0, t); c.footswitchPress (1, t + 0.18); c.footswitchRelease (0, t + 0.25); c.footswitchRelease (1, t + 0.27); t += 0.5;
+        CHECK (c.tapping() && c.lastToast() == "TAP TEMPO" && c.value (P::DriveVoice) == dv2 && c.value (P::BitrotOn) == br2, "A then B 180 ms apart: still tap tempo");
+        std::this_thread::sleep_for (std::chrono::milliseconds (2100));
+        c.tick (t);
+        CHECK (! c.tapping(), "no taps: it lets go again");
+        // A let go before B lands: two presses, not a combo
+        c.footswitchPress (0, t); c.footswitchRelease (0, t + 0.05); c.footswitchPress (1, t + 0.1); c.footswitchRelease (1, t + 0.15); t += 0.5;
+        CHECK (! c.tapping() && c.value (P::BitrotOn) != br2, "A tapped then B: B is Bitrot, no tap tempo");
+        tap (1); tap (0);
     }
     // C and D pressed together: Song mode, the moment both are down; Keep is off the feet
     const float slapBefore = c.value (P::CompSlap);

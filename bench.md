@@ -31,19 +31,19 @@
 | Level jump, Delay on | +0.0 dB | within 1.0 |
 | Level jump, Reverb on | +0.0 dB | within 1.0 |
 | Clicks, worst switch (Preamp on) | 1.29x steady | 1.6x or 3 |
-| Tail block cost against playing | 1.26x | under 1.5x |
+| Tail block cost against playing | 1.04x | under 1.5x |
 
 | Case | 64 samples | 128 samples |
 |---|---|---|
-| Song default, modelled drive | 3.1% | 3.2% |
-| Everything on, Bloom at 80% | 12.9% | 12.1% |
-| Everything on, light effects | 11.2% | 11.1% |
-| Everything on, tape delay and Haze grains | 12.0% | 12.1% |
-| Everything on, Cloud reverb | 12.9% | 11.1% |
-| Everything on, Impulse reverb (2 s) | 12.6% | 12.8% |
-| Everything on, Galaxy delay and Arp grains | 11.3% | 11.2% |
+| Song default, modelled drive | 3.7% | 3.3% |
+| Everything on, Bloom at 80% | 13.8% | 12.7% |
+| Everything on, light effects | 11.2% | 11.5% |
+| Everything on, tape delay and Haze grains | 11.6% | 11.5% |
+| Everything on, Cloud reverb | 12.9% | 12.4% |
+| Everything on, Impulse reverb (2 s) | 12.6% | 11.5% |
+| Everything on, Galaxy delay and Arp grains | 13.6% | 12.6% |
 | Groove: wah, auto filter and Dimension | 3.6% | 3.6% |
-| Kuddle, Voodoo (Keystone asleep) | 1.8% | 1.8% |
-| Kuddle with the room on | 1.9% | 1.9% |
+| Kuddle, Voodoo (Keystone asleep) | 2.1% | 1.8% |
+| Kuddle with the room on | 2.0% | 1.9% |
 
 CPU is the share of one core for one Keystone at 48 kHz, measured on the build machine.

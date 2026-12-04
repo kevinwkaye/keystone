@@ -16,10 +16,14 @@ public:
     enum Event { Down, Tap, HoldStart, HoldEnd, ComboAB, ComboCD, ComboHoldAB, ComboHoldCD };
     std::function<void (int sw, Event)> onEvent;
 
-    static constexpr double kHoldSeconds = 0.45, kComboWindow = 0.12, kComboHoldSeconds = 1.0;
+    static constexpr double kHoldSeconds = 0.45, kComboWindow = 0.2, kComboHoldSeconds = 1.0;
     // how long each switch is held before it counts as a hold: B (Gloss, Speckle's Hold) is quicker
     std::array<double, 4> holdSeconds { kHoldSeconds, 0.3, kHoldSeconds, kHoldSeconds };
 
+    // Two switches count as together if the second lands within 200 ms of the first while the
+    // first is still down (0.6.26, was 120 ms): a stomp across two switches of a footswitch that
+    // sends them on their own lands further apart than that. A first switch already let go is a
+    // tap of its own, so a quick A then B stays two presses.
     // Combos a plugin doesn't use are switched off, so a quick A then B is two presses.
     std::array<bool, 2> pairEnabled { true, true };    // Keystone: A+B tap tempo and the rigs, C+D the mode
 
