@@ -1151,6 +1151,9 @@ private:
             v.screen = ks::floor::Screen::Konsole;
             const auto f = controller->konsoleRig().floor();
             v.konPreset = f.preset; v.konMode = f.mode; v.konScene = f.scene; v.konNames = f.names; v.konOn = f.on; v.konHold = f.holding;
+            v.preset = f.preset;   // Loop mode shows it when there's no loop yet (0.7.3)
+            v.loopState = f.loopState; v.loopPos = f.loopPos; v.loopSeconds = f.loopSecs; v.loopLayers = f.loopLayers; v.loopD = f.loopD;
+            v.loopDWord = f.dJob; v.loopCatch = f.catchWord;
             v.bpm = (float) f.bpm;
         }
         else if (kal)

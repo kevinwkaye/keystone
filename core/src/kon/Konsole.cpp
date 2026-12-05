@@ -95,6 +95,8 @@ struct Konsole::Audio
     float avg = 0.05f;
     double beat = 0;
     float pkA = 0, pkB = 0;
+    ks::Looper looper;
+    std::vector<float> loopOut;
 };
 
 Konsole::Konsole() : au (std::make_unique<Audio>()) {}
@@ -116,6 +118,8 @@ void Konsole::prepare (double sampleRate, int maxBlock_)
     d.b.assign ((size_t) maxBlock, 0.0f);
     d.tmp.assign ((size_t) maxBlock, 0.0f);
     d.key.assign ((size_t) maxBlock, 0.0f);
+    d.loopOut.assign ((size_t) maxBlock, 0.0f);
+    d.looper.prepare ((float) sr);
     d.alignA.prepare ((int) (sr * 0.1));
     d.alignB.prepare ((int) (sr * 0.1));
     d.inG.setTime (0.02f, (float) sr); d.inG.reset (dbToGain (inDb.load()));
@@ -129,6 +133,21 @@ void Konsole::prepare (double sampleRate, int maxBlock_)
     for (auto& [uid, s] : slots) s->prepare (sr, maxBlock);
     reset();
 }
+
+void Konsole::loop (int cmd) { au->looper.request (cmd); }
+void Konsole::setLoop (const LoopSettings& l)
+{
+    loopRec.store (l.records); loopCatch.store (l.catchBars); loopSpeed.store (l.speed); loopFree.store (l.freeSpeed);
+    loopD.store (l.dDoes); loopWear.store (l.wear); loopDrop.store (l.dropper); loopScr.store (l.scramble);
+    loopLvl.store (l.levelDb); loopAdd.store (l.additive); loopMelt.store (l.pedalMelts);
+}
+LoopInfo Konsole::loopInfo() const
+{
+    const auto& l = au->looper;
+    return { l.stateNow_(), l.lengthSeconds(), l.position(), l.layers(), l.effectOn(), l.changes() };
+}
+bool Konsole::loopCopy (std::vector<float>& out) const { return au->looper.copyOut (out); }
+void Konsole::loopLoad (const std::vector<float>& audio) { au->looper.load (audio); }
 
 void Konsole::reset()
 {
@@ -506,6 +525,28 @@ void Konsole::process (const float* in, float* out, int numSamples)
     if (beatReset.exchange (false)) d.beat = 0;
     const uint32_t epoch = moveEpoch.load (std::memory_order_relaxed);
     int done = 0;
+    // the looper hears the signal and adds its loop on top
+    auto runLoop = [&] (float* sig, int n, const Ctx& c)
+    {
+        ks::Looper::Settings ls;
+        ls.bpm = (float) c.bpm;
+        ls.catchBars = loopCatch.load (std::memory_order_relaxed);
+        ls.speed = loopSpeed.load (std::memory_order_relaxed);
+        ls.freeSpeed = loopFree.load (std::memory_order_relaxed);
+        ls.dDoes = loopD.load (std::memory_order_relaxed);
+        ls.wear = loopWear.load (std::memory_order_relaxed);
+        ls.dropper = loopDrop.load (std::memory_order_relaxed);
+        ls.scramble = loopScr.load (std::memory_order_relaxed);
+        ls.levelDb = loopLvl.load (std::memory_order_relaxed);
+        ls.additive = loopAdd.load (std::memory_order_relaxed);
+        ls.meltOn = loopMelt.load (std::memory_order_relaxed) && c.expr >= 0.0f;
+        ls.melt = std::max (0.0f, c.expr);
+        float* lo = d.loopOut.data();
+        std::fill (lo, lo + n, 0.0f);
+        d.looper.process (sig, lo, n, ls);
+        for (int i = 0; i < n; ++i) sig[i] += lo[i];
+    };
+
     while (done < numSamples)
     {
         const int n = std::min (maxBlock, numSamples - done);
@@ -595,8 +636,11 @@ void Konsole::process (const float* in, float* out, int numSamples)
             }
             blendShown.store (d.blendNow, std::memory_order_relaxed);
 
+            if (loopRec.load (std::memory_order_relaxed) == 1) runLoop (a, n, c);   // before the Post blocks: they shape the loop too
             for (auto* s : g->sec[Post]) runSlot (*s, a, n, c, epoch, c.playLevel, sr);
+            if (loopRec.load (std::memory_order_relaxed) == 0) runLoop (a, n, c);   // what you hear
         }
+        else runLoop (a, n, c);
 
         // out: level, a soft safety limiter, the tuner's mute
         d.outG.set (dbToGain (outDb.load (std::memory_order_relaxed)));

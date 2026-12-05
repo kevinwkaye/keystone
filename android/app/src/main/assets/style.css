@@ -530,3 +530,18 @@ body.konsole .seg.b button.on { background: var(--teal); color: #06231C; }
 .k-text { min-height: 40px; border-radius: 8px; border: 1px solid #3A4352; background: var(--bg); color: var(--text); padding: 0 10px; font-size: 15px; }
 .k-sheet { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px; background: rgba(15, 18, 24, .96); z-index: 20; }
 .k-rotate .flip { display: inline-flex; }
+
+/* Konsole's looper (0.7.3) */
+.k-loopcard { display: flex; align-items: center; gap: 14px; padding: 10px 14px; }
+.k-loopst { height: 40px; padding: 0 14px; font-size: 18px; letter-spacing: .08em; flex: none; }
+.k-loopmid { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.k-looplen { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-loopbar { height: 8px; border-radius: 4px; background: var(--card2, #232A36); overflow: hidden; }
+.k-loopbar > div { height: 8px; background: var(--teal); }
+.k-sc.lit.loop { outline-color: var(--teal); }
+.k-tiles4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.k-tog { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 0 12px; border: none; border-radius: 10px; background: var(--card); color: var(--text); font-size: 14px; text-align: left; }
+.k-tsw { width: 40px; height: 22px; border-radius: 11px; background: #232A36; position: relative; flex: none; }
+.k-tsw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 8px; background: var(--muted); }
+.k-tog.on .k-tsw { background: var(--teal); }
+.k-tog.on .k-tsw::after { left: 21px; background: #0F1218; }

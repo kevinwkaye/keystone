@@ -78,6 +78,7 @@ struct Controller::State
     // Konsole (0.7.0)
     bool kon = false;
     std::unique_ptr<kon::KonsoleRig> konRig;
+    std::array<double, 3> konLoopDownAt { -10.0, -10.0, -10.0 };   // Konsole's Loop mode: when A, B, C last acted on a press
     // the watch: last wrist message, and the hold of C that puts it live
     double watchSeen = -1;
     bool watchLive = false, watchGliding = false, watchWasActive = false, watchHaveRef = false;
@@ -344,6 +345,8 @@ Controller::Controller (Engine& e, std::string data, std::string caps)
     s->konRig->toast = [this] (const std::string& t) { queueToast (t); };
     s->konRig->mark = [this] (const std::string& w) { mark (w); };
     s->konRig->log = [this] (const std::string& w) { if (onLog) onLog (w); };
+    s->konRig->writeLoop = [] (const std::string& f, const std::vector<float>& a, int rate) { return writeLoopWav (toPath (f), a, rate); };
+    s->konRig->readLoop = [] (const std::string& f) { return readLoopWav (toPath (f)); };
 }
 
 Controller::~Controller()
@@ -1442,7 +1445,26 @@ void Controller::onFootswitch (int sw, int ev)
         if (ev == E::ComboHoldAB) { if (! tuning) { k.disarmTap(); setRig (0); } return; }
         if (ev == E::HoldStart && sw == 2) { engine.action (Action::TunerToggle); queueState(); return; }
         if (tuning) { if (ev == E::Tap) { engine.action (Action::TunerOff); queueState(); } return; }
+        if ((ev == E::ComboCD || ev == E::ComboAB) && k.mode() == 2)
+        {
+            // the first switch of the pair already acted on its press (C caught, A started
+            // recording): a pair landing inside the window meant the pair, so take that back
+            const int first = ev == E::ComboCD ? 2 : 0;
+            if (s->footNow - s->konLoopDownAt[(size_t) first] < FootswitchLogic::kComboWindow) engine.konsole().loop (ks::Looper::Undo);
+            s->konLoopDownAt.fill (-10.0);
+            if (ev == E::ComboAB) return;   // no tap tempo in Loop mode
+        }
         if (ev == E::ComboCD) { k.toggleMode(); queue (k.stateJson()); return; }
+        if (k.mode() == 2)
+        {
+            // Loop mode (0.7.3), as in Kuddle: A record and overdub, B play and stop, C Catch, on
+            // the press. Tap D half speed, reverse or tape stop. Hold A undo, hold D clear.
+            if (ev == E::Down && sw <= 2) { s->konLoopDownAt[(size_t) sw] = s->footNow; k.loopAction (sw == 0 ? "rec" : sw == 1 ? "play" : "catch"); queue (k.stateJson()); }
+            else if (ev == E::Tap && sw == 3) { k.loopAction ("d"); queue (k.stateJson()); }
+            else if (ev == E::HoldStart && sw == 0) { k.loopAction ("undo"); queue (k.stateJson()); }
+            else if (ev == E::HoldStart && sw == 3) { k.loopAction ("clear"); queue (k.stateJson()); }
+            return;
+        }
         if (ev == E::ComboAB) { k.armTap(); queue (k.stateJson()); return; }
         if (ev == E::HoldStart && sw == 0) { k.stepPreset (-1); queue (k.stateJson()); return; }
         if (ev == E::HoldStart && sw == 1 && ! k.tapArmed()) { k.stepPreset (1); queue (k.stateJson()); return; }

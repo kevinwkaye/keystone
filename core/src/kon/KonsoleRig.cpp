@@ -7,6 +7,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <set>
 
 namespace ks::kon
 {
@@ -270,6 +271,7 @@ void KonsoleRig::load()
         }
         doc["factory"] = kFactoryVersion;
     }
+    for (auto& q : doc["presets"]) if (! q.contains ("id") || ! q["id"].is_string()) q["id"] = newId();   // loops follow the id, not the name (0.7.3)
     interfaceDbu().store (doc.value ("interfaceDbu", 6.0f));
     current = std::clamp (doc.value ("current", 0), 0, (int) doc["presets"].size() - 1);
     // the working copy, if it was being edited when Konsole last stopped
@@ -280,6 +282,15 @@ void KonsoleRig::load()
     }
     scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
     applyPreset (false);
+}
+
+std::string KonsoleRig::newId()
+{
+    static uint32_t n = 0;
+    const auto t = (uint64_t) std::chrono::system_clock::now().time_since_epoch().count();
+    char b[32];
+    std::snprintf (b, sizeof b, "p%llx%x", (unsigned long long) (t & 0xffffffffffULL), ++n);
+    return b;
 }
 
 void KonsoleRig::save() const
@@ -306,7 +317,8 @@ void KonsoleRig::activate (bool on)
     eng.setHold (false);
     holding = false;
     disarmTap();
-    if (on) { applyPreset (true); applyScene (scene, false); }
+    if (on) { applyPreset (true); applyScene (scene, false); loadLoop(); }
+    else saveLoop (true);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -374,7 +386,9 @@ void KonsoleRig::applyPreset (bool caps)
     if (! p.contains ("stomp") || ! p["stomp"].is_array()) p["stomp"] = json::array ({ "", "", "", "" });
     if (! p.contains ("expr") || ! p["expr"].is_object()) p["expr"] = { { "to", "blend" } };
     if (! p.contains ("split") || ! p["split"].is_object()) p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+    if (! p.contains ("loop") || ! p["loop"].is_object()) p["loop"] = json::object();
     eng.apply (specFor (scene));
+    applyLoop();
     eng.setTempo (p.value ("bpm", 120.0));
     eng.resetBeat();
     if (caps && up) loadCaptures();
@@ -462,15 +476,16 @@ void KonsoleRig::tapSwitch (int sw)
 void KonsoleRig::toggleMode()
 {
     auto& p = preset();
-    p["mode"] = p.value ("mode", 0) == 0 ? 1 : 0;
+    p["mode"] = (p.value ("mode", 0) + 1) % 3;   // Scenes, Stomp, Loop (0.7.3)
     edited = true;
-    if (toast) toast (p["mode"] == 0 ? "SCENES" : "STOMP");
+    if (toast) toast (p["mode"] == 0 ? "SCENES" : p["mode"] == 1 ? "STOMP" : "LOOP MODE");
 }
 
 void KonsoleRig::stepPreset (int dir)
 {
     const int n = (int) doc["presets"].size();
     if (edited) saveWorking();   // the working copy is kept, nothing is lost
+    saveLoop (true);             // and the loop goes with the preset it was made in
     current = ((current + dir) % n + n) % n;
     doc["current"] = current;
     edited = false;
@@ -479,12 +494,101 @@ void KonsoleRig::stepPreset (int dir)
     scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
     applyPreset (true);
     applyScene (scene, false);
+    loadLoop();
     save();
     if (toast) toast (upper (preset().value ("name", std::string ("Preset"))));
     if (mark) mark ("Konsole: " + preset().value ("name", std::string()));
 }
 
 void KonsoleRig::hold (bool on) { holding = on; eng.setHold (on); }
+
+int KonsoleRig::mode() const { return std::clamp (preset().value ("mode", 0), 0, 2); }
+
+// ---------------------------------------------------------------------------------------
+// The looper (0.7.3): Kuddle's, inside Konsole. Its settings live in the preset ("loop"),
+// its audio on the card under Loops/Konsole, named by the preset's id so a rename keeps it.
+// ---------------------------------------------------------------------------------------
+LoopSettings KonsoleRig::loopSettings() const
+{
+    const auto& l = preset().contains ("loop") && preset()["loop"].is_object() ? preset()["loop"] : json::object();
+    static const float bars[] = { 1, 2, 4 };
+    LoopSettings s;
+    s.records = std::clamp (l.value ("records", 0), 0, 1);
+    s.catchBars = bars[std::clamp (l.value ("catch", 1), 0, 2)];
+    s.speed = std::clamp (l.value ("speed", 1), 0, 3);
+    s.freeSpeed = std::clamp (l.value ("free", 1.0f), 0.25f, 2.0f);
+    s.dDoes = std::clamp (l.value ("d", 0), 0, 2);
+    s.wear = std::clamp (l.value ("wear", 0.3f), 0.0f, 1.0f);
+    s.dropper = std::clamp (l.value ("dropper", 0.0f), 0.0f, 1.0f);
+    s.scramble = std::clamp (l.value ("scramble", 0.0f), 0.0f, 1.0f);
+    s.levelDb = std::clamp (l.value ("level", 0.0f), -24.0f, 6.0f);
+    s.additive = l.value ("additive", false);
+    s.pedalMelts = l.value ("melt", true);
+    return s;
+}
+
+void KonsoleRig::applyLoop() { eng.setLoop (loopSettings()); }
+
+std::string KonsoleRig::loopFile (const json& p) const
+{
+    return (fs::path (dataDir) / "Loops" / "Konsole" / (p.value ("id", std::string ("none")) + ".wav")).string();
+}
+
+void KonsoleRig::loopAction (const std::string& op)
+{
+    const auto li = eng.loopInfo();
+    using L = ks::Looper;
+    static const char* dNames[] = { "HALF SPEED", "REVERSE", "TAPE STOP" };
+    const auto ls = loopSettings();
+    std::string say;
+    if (op == "rec") { eng.loop (L::RecDub); say = li.state == 0 ? "RECORDING" : li.state == 1 || li.state == 3 ? "PLAYING" : "OVERDUB"; }
+    else if (op == "play")
+    {
+        if (li.state == 0) { if (toast) toast ("NO LOOP YET"); return; }
+        eng.loop (L::PlayStop);
+        say = li.state == 4 || li.state == 1 ? "PLAYING" : "STOPPED";
+    }
+    else if (op == "catch")
+    {
+        eng.loop (L::Catch);
+        say = ls.catchBars < 1.5f ? "CAUGHT 1 BAR" : ls.catchBars < 3.0f ? "CAUGHT 2 BARS" : "CAUGHT 4 BARS";
+    }
+    else if (op == "d") { eng.loop (L::DJob); say = std::string (dNames[ls.dDoes]) + (li.dOn ? " OFF" : ""); }
+    else if (op == "undo") { eng.loop (L::Undo); say = "UNDO"; }
+    else if (op == "clear") { eng.loop (L::Clear); say = "LOOP CLEARED"; }
+    else return;
+    if (toast) toast (say);
+    if (mark) mark ("Konsole loop: " + op);
+}
+
+void KonsoleRig::saveLoop (bool force)
+{
+    if (! force && now() - loopSavedAt < 5.0) return;
+    loopSavedAt = now();
+    const auto li = eng.loopInfo();
+    if (li.changes == loopSavedChanges || ! preset()["loop"].value ("save", true) || ! writeLoop) return;
+    std::vector<float> audio;
+    if (! eng.loopCopy (audio)) { if (force && log) log ("Konsole looper: still recording, the loop wasn't saved"); return; }
+    const auto file = loopFile (preset());
+    std::error_code ec;
+    if (audio.empty()) fs::remove (file, ec);
+    else
+    {
+        fs::create_directories (fs::path (file).parent_path(), ec);
+        if (! writeLoop (file, audio, (int) eng.sampleRate()) && log) log ("Konsole looper: couldn't save " + file);
+    }
+    loopSavedChanges = li.changes;
+}
+
+void KonsoleRig::loadLoop()
+{
+    std::vector<float> audio;
+    const auto file = loopFile (preset());
+    if (readLoop && preset()["loop"].value ("save", true) && fs::exists (file)) audio = readLoop (file);
+    eng.loopLoad (audio);
+    loopSavedChanges = eng.loopInfo().changes;   // loading isn't a change to save
+    loopSavedAt = now();
+}
 
 void KonsoleRig::armTap() { tapping = true; taps.clear(); if (toast) toast ("TAP B"); }
 
@@ -627,6 +731,7 @@ std::string KonsoleRig::stateJson() const
                   { "glide", p.value ("glide", 4.0) }, { "bpm", p.value ("bpm", 120.0) }, { "tapping", tapping }, { "holding", holding },
                   { "split", p["split"] }, { "blend", p.value ("blend", 0.5) }, { "sceneBlend", p["scenes"][(size_t) scene]["blend"] },
                   { "expr", p["expr"] }, { "stomp", p["stomp"] }, { "in", p.value ("in", 0.0) }, { "out", p.value ("out", 0.0) },
+                  { "loop", p.contains ("loop") ? p["loop"] : json::object() },
                   { "blocks", blocks }, { "captures", captureFiles() }, { "interfaceDbu", interfaceDbu().load() },
                   { "limits", { { "blocks", (int) p["blocks"].size() }, { "maxBlocks", kMaxBlocks }, { "nam", namCount() }, { "maxNam", namLimit() },
                                 { "planned", plannedCost() }, { "budget", kBudgetPct } } } }.dump();
@@ -637,9 +742,12 @@ std::string KonsoleRig::meterJson() const
     auto* self = const_cast<KonsoleRig*> (this);
     self->learnCosts();
     if (self->edited && now() - self->lastWorkSave > 3.0) self->saveWorking();
+    if (up) self->saveLoop (false);   // a new loop reaches the card within seconds
+    const auto li = eng.loopInfo();
     json costs = json::object();
     for (const auto& c : eng.costs()) costs[c.uid] = { { "pct", c.asleep ? 0.0f : c.pct }, { "on", c.on } };
-    return json { { "costs", costs }, { "total", eng.totalCost() }, { "a", eng.laneAPeak() }, { "b", eng.laneBPeak() }, { "blend", eng.blendNow() }, { "bpm", eng.tempo() } }.dump();
+    return json { { "costs", costs }, { "total", eng.totalCost() }, { "a", eng.laneAPeak() }, { "b", eng.laneBPeak() }, { "blend", eng.blendNow() }, { "bpm", eng.tempo() },
+                 { "loop", { { "st", li.state }, { "s", li.seconds }, { "p", li.position }, { "layers", li.layers }, { "d", li.dOn } } } }.dump();
 }
 
 KonsoleRig::Floor KonsoleRig::floor() const
@@ -652,6 +760,20 @@ KonsoleRig::Floor KonsoleRig::floor() const
     f.bpm = p.value ("bpm", 120.0);
     f.holding = holding;
     f.tapping = tapping;
+    {
+        const auto li = eng.loopInfo();
+        static const char* dj[] = { "HALF", "REVERSE", "TAPE STOP" };
+        f.loopState = li.state; f.loopPos = li.position; f.loopSecs = li.seconds; f.loopLayers = li.layers; f.loopD = li.dOn;
+        const auto ls = loopSettings();
+        f.dJob = dj[ls.dDoes];
+        f.catchWord = ls.catchBars < 1.5f ? "1 BAR" : ls.catchBars < 3.0f ? "2 BARS" : "4 BARS";
+    }
+    if (f.mode == 2)
+    {
+        f.names = { "REC/DUB", "PLAY", "CATCH", f.dJob };
+        f.on = { f.loopState == 1 || f.loopState == 3, f.loopState == 2 || f.loopState == 3, false, f.loopD };
+        return f;
+    }
     for (int i = 0; i < 4; ++i)
     {
         if (f.mode == 0) f.names[(size_t) i] = p["scenes"][(size_t) i].value ("name", std::string());
@@ -825,7 +947,18 @@ std::string KonsoleRig::message (const json& m)
     if (op == "scene") { applyScene (m.value ("i", 0), m.value ("glide", true)); return stateJson(); }
     if (op == "sceneName") { const int i = std::clamp (m.value ("i", 0), 0, kScenes - 1); p["scenes"][(size_t) i]["name"] = m.value ("name", std::string()).substr (0, 24); touched(); return stateJson(); }
     if (op == "glide") { p["glide"] = std::clamp (m.value ("bars", 4.0), 0.0, 32.0); touched(); return stateJson(); }
-    if (op == "mode") { p["mode"] = std::clamp (m.value ("m", 0), 0, 1); touched(); return stateJson(); }
+    if (op == "mode") { p["mode"] = std::clamp (m.value ("m", 0), 0, 2); touched(); return stateJson(); }
+    if (op == "loop") { loopAction (m.value ("cmd", std::string())); return stateJson(); }
+    if (op == "loopSet")
+    {
+        static const std::set<std::string> keys { "records", "catch", "speed", "free", "d", "wear", "dropper", "scramble", "level", "additive", "melt", "save" };
+        const std::string k = m.value ("k", std::string());
+        if (! keys.count (k) || ! m.contains ("v")) return {};
+        p["loop"][k] = m["v"];
+        applyLoop();
+        touched();
+        return stateJson();
+    }
     if (op == "stomp") { const int sw = std::clamp (m.value ("sw", 0), 0, 3); p["stomp"][(size_t) sw] = m.value ("uid", std::string()); touched(); return stateJson(); }
     if (op == "tempo") { p["bpm"] = std::clamp (m.value ("bpm", 120.0), 30.0, 300.0); eng.setTempo (p["bpm"]); touched(); return stateJson(); }
     if (op == "tap") { tap (now()); return stateJson(); }
@@ -894,7 +1027,9 @@ std::string KonsoleRig::message (const json& m)
         }
         q["name"] = m.value ("name", std::string (op == "copyPreset" ? p.value ("name", std::string()) + " copy" : "New rig")).substr (0, 32);
         q["scene"] = 0;
+        q["id"] = newId();
         if (edited) saveWorking();
+        saveLoop (true);
         doc["presets"].push_back (q);
         current = (int) doc["presets"].size() - 1;
         doc["current"] = current;
@@ -902,6 +1037,7 @@ std::string KonsoleRig::message (const json& m)
         edited = false;
         scene = 0;
         applyPreset (true);
+        loadLoop();
         applyScene (0, false);
         save();
         return stateJson();
@@ -909,6 +1045,7 @@ std::string KonsoleRig::message (const json& m)
     if (op == "deletePreset")
     {
         if (doc["presets"].size() <= 1) { if (toast) toast ("KONSOLE NEEDS ONE PRESET"); return stateJson(); }
+        { std::error_code ec; fs::remove (loopFile (doc["presets"][(size_t) current]), ec); }   // its loop goes with it
         doc["presets"].erase (doc["presets"].begin() + current);
         current = std::min (current, (int) doc["presets"].size() - 1);
         doc["current"] = current;
@@ -916,6 +1053,7 @@ std::string KonsoleRig::message (const json& m)
         edited = false;
         scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
         applyPreset (true);
+        loadLoop();
         applyScene (scene, false);
         save();
         return stateJson();

@@ -268,7 +268,78 @@ var KON = (function () {
   }
 
   // ---- play ----
+  function modeSeg() {
+    return '<div class="seg k-seg" style="width:240px;grid-template-columns:repeat(3,minmax(0,1fr))">' +
+      ['Scenes', 'Stomp', 'Loop'].map(function (n, i) { return '<button type="button" class="' + (K.mode === i ? 'on' : '') + '" data-kmode="' + i + '">' + n + '</button>'; }).join('') + '</div>';
+  }
+  // Loop mode (0.7.3): Kuddle's looper inside Konsole. The card and tiles update from the meters
+  var LOOP_WORDS = ['NO LOOP', 'RECORDING', 'PLAYING', 'OVERDUB', 'STOPPED'];
+  var LOOP_COLS = ['#232A36', '#7A2626', '#0E5C4E', '#6B4A12', '#232A36'];
+  function loopMeter() { var m = A.S.meter && A.S.meter.kon; return (m && m.loop) || { st: 0, s: 0, p: 0, layers: 0, d: false }; }
+  function loopSet() { return K.loop || {}; }
+  function loopTiles(lm) {
+    var ls = loopSet();
+    var dWords = ['HALF', 'REVERSE', 'TAPE STOP'];
+    var bars = ['1 bar', '2 bars', '4 bars'];
+    var st = lm.st;
+    var t = [
+      { job: st === 0 ? 'REC' : 'DUB', cmd: 'rec', sub: st === 0 ? 'Record. Hold: undo.' : 'Overdub. Hold: undo the last layer.', lit: st === 1 || st === 3, col: st === 1 ? '#7A2626' : '#6B4A12' },
+      { job: st === 2 || st === 3 ? 'STOP' : 'PLAY', cmd: 'play', sub: 'Play or stop the loop.', lit: st === 2 || st === 3, col: '#0E5C4E' },
+      { job: 'CATCH', cmd: 'catch', sub: 'Keep the last ' + bars[ls.catch == null ? 1 : ls.catch] + ' you played.', lit: false, col: '#232A36' },
+      { job: dWords[ls.d || 0], cmd: 'd', sub: 'Hold: clear the loop.', lit: !!lm.d, col: '#6B4A12' }
+    ];
+    return t.map(function (x, i) {
+      return '<button type="button" class="k-sc' + (x.lit ? ' lit loop' : '') + '" data-kloop="' + x.cmd + '" id="kLoopT' + i + '"><span class="k-k">' + 'ABCD'[i] + '</span>' +
+        '<span class="flip" style="height:50px;font-size:21px' + (x.lit ? ';background:' + x.col : '') + '">' + x.job + '</span><span class="small" style="line-height:1.3">' + esc(x.sub) + '</span></button>';
+    }).join('');
+  }
+  function loopPlay() {
+    var lm = loopMeter(), ls = loopSet();
+    return '<section class="k-screen">' + header('Konsole', { id: 'grid', label: 'Grid' },
+        '<button type="button" class="flip k-preset" data-kgo="presets">' + esc((K.name || 'Preset').toUpperCase()) + (K.edited ? ' •' : '') + '</button>' + modeSeg() +
+        '<button type="button" class="k-mini" data-kgo="loop" aria-label="Looper settings">Looper</button>') +
+      '<div class="card k-loopcard"><span class="flip k-loopst" id="kLoopSt" style="background:' + LOOP_COLS[lm.st] + '">' + LOOP_WORDS[lm.st] + '</span>' +
+      '<div class="k-loopmid"><span class="k-looplen" id="kLoopLen">' + loopLenText(lm) + '</span><div class="k-loopbar"><div id="kLoopBar" style="width:' + Math.round(100 * (lm.st >= 2 ? lm.p : 0)) + '%"></div></div></div>' +
+      '<span class="k-chip">Records: ' + (ls.records === 1 ? 'before the Post blocks' : 'what you hear') + '</span><span class="k-chip">Wear ' + Math.round(100 * (ls.wear == null ? 0.3 : ls.wear)) + '%</span></div>' +
+      '<div class="k-scs" id="kLoopTiles">' + loopTiles(lm) + '</div>' +
+      '<span class="small k-hint">Tap C+D steps Scenes › Stomp › Loop. The loop keeps playing in Scenes and Stomp, so build it here and play over it there. Hold A+B changes rig.</span></section>';
+  }
+  function loopLenText(lm) {
+    if (!lm.st) return 'Tap A to record, or C to catch what you just played';
+    return (Math.round(lm.s * 10) / 10) + ' s · ' + Math.round(lm.s * K.bpm / 240 * 10) / 10 + ' bars at ' + Math.round(K.bpm) + ' · ' + lm.layers + (lm.layers === 1 ? ' layer' : ' layers');
+  }
+  // the looper's settings page
+  function loopScreen() {
+    var ls = loopSet();
+    function seg(k, names, def) {
+      var cur = ls[k] == null ? def : ls[k];
+      return '<div class="seg k-seg" style="grid-template-columns:repeat(' + names.length + ',minmax(0,1fr))">' + names.map(function (n, i) { return '<button type="button" class="' + (cur === i ? 'on' : '') + '" data-kloopset="' + k + '" data-v="' + i + '">' + n + '</button>'; }).join('') + '</div>';
+    }
+    function tile(k, label, def, mul, unit) {
+      var v = ls[k] == null ? def : ls[k];
+      return '<div class="k-tile"><span class="label">' + label + '</span><div class="k-edrow"><button type="button" class="k-mini" data-kloopstep="' + k + '" data-v="-1" aria-label="' + label + ' down">−</button>' +
+        '<span class="flip k-bpm">' + Math.round(v * mul) + (unit || '') + '</span><button type="button" class="k-mini" data-kloopstep="' + k + '" data-v="1" aria-label="' + label + ' up">+</button></div></div>';
+    }
+    function tog(k, label, def) {
+      var on = ls[k] == null ? def : !!ls[k];
+      return '<button type="button" class="k-tog' + (on ? ' on' : '') + '" data-kloopset="' + k + '" data-v="' + (on ? 'false' : 'true') + '">' + esc(label) + '<span class="k-tsw"></span></button>';
+    }
+    return '<section class="k-screen">' + header('Looper', { id: 'play', label: 'Loop' },
+        '<button type="button" class="k-mini" data-kloop="undo">Undo</button><button type="button" class="k-mini danger" data-kloop="clear">Clear</button>') +
+      '<div class="k-blockbody"><div class="k-col wide">' +
+      '<span class="label">It records</span>' + seg('records', ['What you hear', 'Before the Post blocks'], 0) +
+      '<span class="small">Before the Post blocks, the loop plays back through them, so changing scene re-shapes its delays and reverbs.</span>' +
+      '<span class="label">Catch keeps the last</span>' + seg('catch', ['1 bar', '2 bars', '4 bars'], 1) +
+      '<span class="label">D does</span>' + seg('d', ['Half speed', 'Reverse', 'Tape stop'], 0) +
+      '<span class="label">Speed</span>' + seg('speed', ['½', '1', '2', 'Free'], 1) +
+      '</div><div class="k-col">' +
+      '<div class="k-tiles4">' + tile('wear', 'Wear', 0.3, 100, '') + tile('dropper', 'Dropper', 0, 100, '') + tile('scramble', 'Scramble', 0, 100, '') + tile('level', 'Level', 0, 1, '') + '</div>' +
+      tog('additive', 'Additive: overdubs record what you hear', false) + tog('melt', 'The expression pedal melts the loop', true) + tog('save', 'Save the loop with the preset', true) +
+      '</div></div></section>';
+  }
+
   function playScreen() {
+    if (K.mode === 2) return loopPlay();
     var stomp = K.mode === 1;
     var tiles = [0, 1, 2, 3].map(function (i) {
       var name, lit, sub;
@@ -280,7 +351,7 @@ var KON = (function () {
     var glides = [0, 1, 4, 8];
     return '<section class="k-screen">' + header('Konsole', { id: 'grid', label: 'Grid' },
         '<button type="button" class="flip k-preset" data-kgo="presets">' + esc((K.name || 'Preset').toUpperCase()) + (K.edited ? ' •' : '') + '</button>' +
-        '<div class="seg k-seg" style="width:180px;grid-template-columns:repeat(2,minmax(0,1fr))"><button type="button" class="' + (stomp ? '' : 'on') + '" data-kmode="0">Scenes</button><button type="button" class="' + (stomp ? 'on' : '') + '" data-kmode="1">Stomp</button></div>') +
+        modeSeg()) +
       '<div class="k-scs">' + tiles + '</div>' +
       '<div class="k-playrow"><div class="k-glide"><span class="label">' + (stomp ? 'Tempo' : 'Glide into a scene over') + '</span>' +
       (stomp ? '<div class="k-edrow"><span class="flip k-bpm">' + Math.round(K.bpm) + '</span><button type="button" class="k-mini" data-kact="tap">Tap</button><button type="button" class="k-mini" data-kact="bpmDown">−</button><button type="button" class="k-mini" data-kact="bpmUp">+</button></div>' :
@@ -327,6 +398,7 @@ var KON = (function () {
       case 'block': h = blockScreen(); break;
       case 'split': h = splitScreen(); break;
       case 'play': h = playScreen(); break;
+      case 'loop': h = loopScreen(); break;
       case 'presets': h = presetsScreen(); break;
       default: h = gridScreen();
     }
@@ -347,6 +419,15 @@ var KON = (function () {
     var el = document.getElementById('kLoad'), bar = document.getElementById('kLoadBar');
     if (el) el.textContent = l == null ? '--' : Math.max(0, Math.min(100, l)) + '%';
     if (bar) { var p = l == null ? 0 : Math.max(0, Math.min(100, l)); bar.style.width = p + '%'; bar.style.background = p > 75 ? '#F0997B' : '#45CDB0'; }
+    if (view === 'play' && K && K.mode === 2) {
+      var lm = loopMeter();
+      var st = document.getElementById('kLoopSt'), len = document.getElementById('kLoopLen'), lb = document.getElementById('kLoopBar'), tl = document.getElementById('kLoopTiles');
+      if (st) { st.textContent = LOOP_WORDS[lm.st]; st.style.background = LOOP_COLS[lm.st]; }
+      if (len) len.textContent = loopLenText(lm);
+      if (lb) lb.style.width = Math.round(100 * (lm.st >= 2 ? lm.p : 0)) + '%';
+      var key = lm.st + '/' + (lm.d ? 1 : 0);
+      if (tl && tl.getAttribute('data-k') !== key) { tl.innerHTML = loopTiles(lm); tl.setAttribute('data-k', key); }
+    }
   }
   function back() {
     if (sheet) { sheet = null; A.refresh(); return true; }
@@ -375,6 +456,15 @@ var KON = (function () {
       return true;
     }
     if (d.kmode != null) { send({ op: 'mode', m: +d.kmode }); return true; }
+    if (d.kloop) { send({ op: 'loop', cmd: d.kloop }); return true; }
+    if (d.kloopset) { var lv = d.v === 'true' ? true : d.v === 'false' ? false : +d.v; send({ op: 'loopSet', k: d.kloopset, v: lv }); if (K) { K.loop = K.loop || {}; K.loop[d.kloopset] = lv; } A.refresh(); return true; }
+    if (d.kloopstep) {
+      var lk = d.kloopstep, ls0 = loopSet(), defs = { wear: 0.3, dropper: 0, scramble: 0, level: 0 };
+      var cur = ls0[lk] == null ? defs[lk] : ls0[lk], step = lk === 'level' ? 1 : 0.05;
+      var nv = Math.round((cur + (+d.v) * step) * 100) / 100;
+      nv = lk === 'level' ? Math.max(-24, Math.min(6, nv)) : Math.max(0, Math.min(1, nv));
+      send({ op: 'loopSet', k: lk, v: nv }); if (K) { K.loop = K.loop || {}; K.loop[lk] = nv; } A.refresh(); return true;
+    }
     if (d.kglide != null) { send({ op: 'glide', bars: +d.kglide }); return true; }
     if (d.kval != null) { valSel = { uid: sel, i: +d.kval }; A.refresh(); return true; }
     if (d.kchoice != null) { setValue(sel, +d.kchoice, +d.v, false); A.refresh(); return true; }

@@ -14,6 +14,7 @@
 // hands it over; blocks that stay keep their state (a delay's repeats carry on).
 #include "Block.h"
 #include "KonDsp.h"
+#include "../Looper.h"
 
 #include <array>
 #include <atomic>
@@ -61,6 +62,19 @@ struct RigSpec
     float inputDb = 0, outputDb = 0;
 };
 
+// the looper's settings (0.7.3): Kuddle's looper, inside Konsole
+struct LoopSettings
+{
+    int records = 0;          // 0 what you hear (after everything), 1 before the Post blocks
+    float catchBars = 2;
+    int speed = 1;            // 0 half, 1 normal, 2 double, 3 free
+    float freeSpeed = 1;
+    int dDoes = 0;            // 0 half speed, 1 reverse, 2 tape stop
+    float wear = 0.3f, dropper = 0, scramble = 0, levelDb = 0;
+    bool additive = false, pedalMelts = true;
+};
+struct LoopInfo { int state = 0; float seconds = 0, position = 0; int layers = 0; bool dOn = false; int changes = 0; };
+
 struct BlockCost { std::string uid, type; float pct = 0; bool on = false; bool asleep = true; };
 
 class Konsole
@@ -93,6 +107,13 @@ public:
     void setHold (bool on) { holdOn.store (on); }
     void setMute (bool on) { muteOn.store (on); }
     // a block's object, for things only it knows (loading a NAM capture). Control thread.
+    // the looper (0.7.3). Commands are ks::Looper::Command bits
+    void loop (int cmd);
+    void setLoop (const LoopSettings& s);
+    LoopInfo loopInfo() const;
+    bool loopCopy (std::vector<float>& out) const;
+    void loopLoad (const std::vector<float>& audio);
+
     Block* block (const std::string& uid);
     std::vector<BlockCost> costs() const;
     float totalCost() const;          // the sum of what's on, share of one core (percent)
@@ -136,6 +157,9 @@ private:
     std::atomic<bool> holdOn { false }, muteOn { false };
     std::atomic<float> blendShown { 0.5f }, peakA { 0 }, peakB { 0 };
     std::atomic<uint32_t> moveEpoch { 0 };
+    std::atomic<int> loopRec { 0 }, loopSpeed { 1 }, loopD { 0 };
+    std::atomic<float> loopCatch { 2 }, loopFree { 1 }, loopWear { 0.3f }, loopDrop { 0 }, loopScr { 0 }, loopLvl { 0 };
+    std::atomic<bool> loopAdd { false }, loopMelt { true };
 
     // audio-side state
     struct Audio;

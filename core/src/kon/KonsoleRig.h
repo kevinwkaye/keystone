@@ -35,7 +35,12 @@ public:
 
     // ---- footswitches (Konsole's map) ----
     void tapSwitch (int sw);     // scenes mode: scene A to D; stomp mode: block A to D
-    void toggleMode();           // tap C and D together
+    void toggleMode();           // tap C and D together: Scenes, Stomp, Loop
+    int mode() const;            // 0 scenes, 1 stomp, 2 loop
+    // the looper (0.7.3): "rec", "play", "catch", "d", "undo", "clear"
+    void loopAction (const std::string& op);
+    void saveLoop (bool force);  // the loop to the card if it changed (force: now, else at most every 5 s)
+    void loadLoop();             // the preset's own loop, or none
     void stepPreset (int dir);   // hold A, hold B
     void hold (bool on);         // hold D: freeze, infinite, hold
     void armTap();               // tap A and B together: B taps the tempo
@@ -60,6 +65,13 @@ public:
         std::array<bool, 4> on {};          // stomp: each switch's block is on
         double bpm = 120;
         bool holding = false, tapping = false;
+        // Loop mode (0.7.3)
+        int loopState = 0;                  // 0 empty, 1 recording, 2 playing, 3 overdub, 4 stopped
+        float loopPos = 0, loopSecs = 0;
+        int loopLayers = 0;
+        bool loopD = false;
+        std::string dJob;                   // HALF, REVERSE or TAPE STOP
+        std::string catchWord;              // 1 BAR, 2 BARS, 4 BARS
     };
     Floor floor() const;
 
@@ -68,6 +80,9 @@ public:
     std::function<void (const std::string&)> mark;    // the recorder's marks
     // the host's live CPU reading (0..1 of the audio core), for the picker's limit
     std::function<float()> cpuNow;
+    // loops on the card: the controller's WAV helpers
+    std::function<bool (const std::string& file, const std::vector<float>& audio, int rate)> writeLoop;
+    std::function<std::vector<float> (const std::string& file)> readLoop;
 
 private:
     struct Block;
@@ -79,6 +94,12 @@ private:
     bool edited = false, up = false, holding = false, tapping = false;
     std::vector<double> taps;
     double lastWorkSave = 0;
+    int loopSavedChanges = 0;
+    double loopSavedAt = 0;
+    LoopSettings loopSettings() const;
+    void applyLoop();
+    std::string loopFile (const nlohmann::json& p) const;
+    static std::string newId();
 
     nlohmann::json& preset();
     const nlohmann::json& preset() const;

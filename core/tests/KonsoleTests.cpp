@@ -550,7 +550,8 @@ static void controller (const char* capture)
     const bool muffWas = lastKon()["blocks"][2].value ("on", false);
     tap (0);
     CHECK (lastKon()["blocks"][2].value ("on", true) != muffWas, "Stomp mode, tap A: the Muff switches");
-    both (2, 3, false);
+    both (2, 3, false);   // on to Loop mode
+    both (2, 3, false);   // and round to Scenes
     hold (1);
     CHECK (lastKon().value ("name", std::string()) == "Drift", "hold B: the next preset, Drift");
     // the phone: add a block, change a control, save, and it's there after a restart
@@ -578,6 +579,46 @@ static void controller (const char* capture)
     // the floor screen
     const auto f = c->konsoleRig().floor();
     CHECK (f.preset == "Drift" && f.names[0] == "Noodle", "the floor screen shows the preset and its scenes");
+    // the looper (0.7.3): C and D step Scenes, Stomp, Loop; A records from the floor, the loop
+    // keeps playing back in Scenes, and it goes with its preset
+    {
+        auto run = [&] (const std::vector<float>& in) { std::vector<float> o (in.size()); for (size_t i = 0; i < in.size(); i += 64) e.process (in.data() + i, o.data() + i, (int) std::min<size_t> (64, in.size() - i)); return o; };
+        const std::vector<float> quiet ((size_t) (0.5f * kSr), 0.0f);
+        run (quiet);
+        CHECK (e.konsole().loopInfo().state == 0, "passing through Loop mode with C and D caught nothing (%d)", e.konsole().loopInfo().state);
+        both (2, 3, false);
+        both (2, 3, false);
+        CHECK (c->konsoleRig().mode() == 2 && c->lastToast() == "LOOP MODE", "tap C and D twice: Loop mode (%d)", c->konsoleRig().mode());
+        c->footswitchPress (0, t); run (quiet); t += 0.05; c->footswitchRelease (0, t); t += 0.3; c->tick (t); drain();
+        CHECK (e.konsole().loopInfo().state == 1, "Loop mode, A: recording, on the press (%d)", e.konsole().loopInfo().state);
+        run (chord (2.0f, 0.3f));
+        c->footswitchPress (0, t); run (quiet); t += 0.05; c->footswitchRelease (0, t); t += 0.3; c->tick (t); drain();
+        const auto li = e.konsole().loopInfo();
+        CHECK (li.state == 2 && li.seconds > 2.0f && li.seconds < 3.2f, "A again: the loop plays (%d, %.1f s)", li.state, li.seconds);
+        const auto f2 = c->konsoleRig().floor();
+        CHECK (f2.mode == 2 && f2.loopState == 2 && f2.names[0] == "REC/DUB", "the floor screen shows the loop");
+        both (2, 3, false);
+        const auto o = run (std::vector<float> ((size_t) kSr, 0.0f));
+        CHECK (c->konsoleRig().mode() == 0 && rmsDb (o, 0) > -45, "back in Scenes the loop keeps playing over silence (%.0f dB)", rmsDb (o, 0));
+        c->handleMessage (R"({"t":"kon","op":"loopSet","k":"records","v":1})", [] (const std::string&) {});
+        drain();
+        CHECK (lastKon()["loop"].value ("records", 0) == 1, "the phone sets the looper to record before the Post blocks");
+        const std::string pid = lastKon().value ("name", std::string());
+        hold (1);   // the next preset: the loop is saved under this one's id
+        run (quiet);
+        bool saved = false;
+        std::error_code lec;
+        if (fs::exists (dir / "Loops" / "Konsole"))
+            for (const auto& f : fs::recursive_directory_iterator (dir / "Loops" / "Konsole", lec)) if (f.path().extension() == ".wav") saved = true;
+        CHECK (saved && e.konsole().loopInfo().state == 0, "a new preset: the loop is kept on the card and the new one starts empty");
+        hold (0);
+        run (quiet);
+        const auto back = e.konsole().loopInfo();
+        CHECK (back.state == 4 && back.seconds > 2.0f, "back to %s: its loop is waiting, stopped (%d, %.1f s)", pid.c_str(), back.state, back.seconds);
+        c->handleMessage (R"({"t":"kon","op":"loop","cmd":"clear"})", [] (const std::string&) {});
+        run (quiet);
+        CHECK (e.konsole().loopInfo().state == 0, "the phone clears the loop");
+    }
     both (0, 1, true);
     CHECK (! c->konsole() && e.meters().rig == 0, "hold A and B: round to Keystone");
     c.reset();

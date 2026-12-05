@@ -105,7 +105,18 @@ The guitar rig. Hold A and B for a second in Kaleidoscope to get here, and again
 | C | Scene C, or the block on C | Tuner |
 | D | Scene D, or the block on D | Hold: delays repeat forever, Freeze holds, while your foot is down |
 | A + B | Tap tempo (then tap B on the beat) | Held a second: round to Keystone |
-| C + D | Scenes or Stomp mode | |
+| C + D | Scenes, Stomp, Loop mode in turn | |
 
 Tapping the scene you're already on, after changing it from the phone, puts it back as saved. Scenes glide over the time set for each one. The expression pedal does what the preset sets it to: the Lane A and B blend by default, or any block's control, and a Wah or Whammy block in the rig always follows it too.
+
+### Konsole's Loop mode (0.7.3)
+
+| Switch | Press | Hold |
+|---|---|---|
+| A | Record, then overdub (on the press) | Undo the last layer |
+| B | Play or stop (on the press) | |
+| C | Catch the last 1, 2 or 4 bars (on the press) | Tuner |
+| D | Half speed, reverse or tape stop (on the tap) | Clear the loop |
+| C + D | Back to Scenes (the loop keeps playing) | |
+| A + B | | Held a second: round to Keystone |
 

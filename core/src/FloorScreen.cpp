@@ -521,12 +521,13 @@ struct Renderer::Impl
 
     // Kuddle's Loop mode: what the loop is doing, big enough to read from the mic, a playhead
     // running along under it, and the four switches' loop jobs along the bottom
-    void kuddleLoop (const View& v)
+    void kuddleLoop (const View& v) { kuddleLoop (v, "KUDDLE LOOP", kAmber); }
+    void kuddleLoop (const View& v, const char* title, Col tagCol)
     {
         static const char* words[] = { "NO LOOP", "RECORDING", "PLAYING", "OVERDUB", "STOPPED" };
         const Col cols[] = { kMute, hex (0xE5484D), kTeal, kAmber, kCream };
         const int st = std::clamp (v.loopState, 0, 4);
-        const float tagEnd = tag ("KUDDLE LOOP", kAmber, kDark);
+        const float tagEnd = tag (title, tagCol, kDark);
         if (st > 0)
         {
             char info[48];
@@ -580,6 +581,7 @@ struct Renderer::Impl
     void konsole (const View& v)
     {
         const Col amber = hex (0xF2A33A), teal = hex (0x45CDB0);
+        if (v.konMode == 2) { kuddleLoop (v, "KONSOLE LOOP", teal); return; }   // Loop mode (0.7.3): the same screen as Kuddle's
         const float tagEnd = tag ("KONSOLE", amber, kDark);
         textAt (v.konMode == 0 ? "SCENES" : "STOMP", 616, 40, 22, kMute, 0.1f, true, 0, 160, 12);
         textAt (v.konPreset, tagEnd + 16, 40, 22, kCream, 0.04f, false, 0, 616 - tagEnd - 196, 12);
@@ -601,7 +603,7 @@ struct Renderer::Impl
             roundRect (24, 388, 592, 70, v.blink ? teal : kTealDim, 10);
             textCentred ("HOLD", 24, 388, 592, 70, 52, kDark, 0.1f, 24);
         }
-        else textAt ("HOLD D: HOLD   A+B: TAP   C+D: " + std::string (v.konMode == 0 ? "STOMP" : "SCENES"), 24, 414, 24, kMute, 0.06f, false, 0, 592, 14);
+        else textAt ("HOLD D: HOLD   A+B: TAP   C+D: " + std::string (v.konMode == 0 ? "STOMP" : "LOOP"), 24, 414, 24, kMute, 0.06f, false, 0, 592, 14);
     }
 
     void kaleidoscope (const View& v)
