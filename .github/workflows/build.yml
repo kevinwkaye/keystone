@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 env:
-  VERSION: "0.7.5"
+  VERSION: "0.7.6"
 
 jobs:
   # Make sure the release exists so every job can add its files to it.
@@ -212,6 +212,9 @@ jobs:
           model=$(find build/_deps -name wavenet_a1_standard.nam | head -1)
           ./build/konsole_tests "$model"
           cp bench-konsole.md bench-konsole-linux-arm64.md
+          # the phone follows the Pi into Konsole: the phone app's own scripts, fed what Keystone sends
+          ./build/konsole_tests --phone-lines "$PWD/phone-lines.txt"
+          (cd android/app/src/main/assets && node ../../../../tests/phone_sim.js "$OLDPWD/phone-lines.txt")
 
       # the Pi runs Keystone with no screen: check it starts that way (no display, no sound card)
       - name: Starts with no screen (like the Pi)

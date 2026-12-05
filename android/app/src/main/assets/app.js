@@ -290,8 +290,8 @@ var KS = (function () {
     return '<svg class="hev" width="' + size + '" height="' + size + '" viewBox="0 0 200 200" role="img" aria-label="' + esc(label || 'Heavy for his Size') + '">' + body + face + '</svg>';
   }
   // which parameter switches a module on and off (Kuddle's are named their own way)
-  var KON = { 'k.mute': 'kuddle.muteOn', 'k.wah': 'kuddle.wahOn', 'k.opto': 'kuddle.optoOn', 'k.tape': 'kuddle.tapeOn', 'k.tone': 'kuddle.toneOn', 'k.room': 'kuddle.roomOn' };
-  function onp(mod) { return KON[mod] || (S.params[mod + '.on'] ? mod + '.on' : ''); }
+  var KUD_ON = { 'k.mute': 'kuddle.muteOn', 'k.wah': 'kuddle.wahOn', 'k.opto': 'kuddle.optoOn', 'k.tape': 'kuddle.tapeOn', 'k.tone': 'kuddle.toneOn', 'k.room': 'kuddle.roomOn' };
+  function onp(mod) { return KUD_ON[mod] || (S.params[mod + '.on'] ? mod + '.on' : ''); }
   function kud() { return S.rig === 1 && !kalOn(); }
   function kalOn() { return !!(S.kal && S.kal.on); }
 

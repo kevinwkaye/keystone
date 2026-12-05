@@ -551,6 +551,14 @@ static void controller (const char* capture)
     c->handleMessage (R"({"t":"kal","on":true})", [] (const std::string&) {});
     both (0, 1, true);
     CHECK (c->konsole() && e.meters().rig == 3, "from Kaleidoscope, hold A and B: Konsole (rig %d)", e.meters().rig);
+    {
+        // the phone follows from the state it's sent: it must say Konsole is up (0.7.6, Kevin's video)
+        json st;
+        for (const auto& m : out) { const auto j = json::parse (m); if (j.value ("t", std::string()) == "state") st = j; }
+        CHECK (st.value ("kon", false), "the state the phone gets says Konsole is up");
+        c->handleMessage (R"({"t":"state"})", [&] (const std::string& r) { st = json::parse (r); });
+        CHECK (st.value ("kon", false), "and so does the state it gets when it asks");
+    }
     auto k = lastKon();
     CHECK (k.value ("name", std::string()) == "Wall of Light" && k["blocks"].size() >= 8, "Konsole opens on its first preset, Wall of Light (%zu blocks)", k["blocks"].size());
     // sound through the whole engine
@@ -742,6 +750,25 @@ static void controller (const char* capture)
 int main (int argc, char** argv)
 {
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
+    // the lines a real Keystone sends the phone going from Kaleidoscope to Konsole, for android/tests/phone_sim.js
+    if (argc >= 3 && std::string (argv[1]) == "--phone-lines")
+    {
+        const fs::path dir = fs::temp_directory_path() / "konsole_trace";
+        fs::remove_all (dir); fs::create_directories (dir / "caps");
+        ks::Engine e; e.prepare (kSr, 64);
+        ks::Controller c (e, dir.string(), (dir / "caps").string());
+        c.load();
+        std::ofstream f (argv[2]);
+        auto dump = [&] { for (const auto& m : c.takeBroadcasts()) f << m << "\n"; f << c.meterJson (0.1f, 128, 48000.0, 3.0) << "\n"; };
+        c.handleMessage (R"({"t":"kal","on":true})", [&] (const std::string& r) { f << r << "\n"; });
+        dump();
+        f << "---\n";
+        c.handleMessage (R"({"t":"konMode","on":true})", [&] (const std::string& r) { f << r << "\n"; });
+        dump();
+        c.handleMessage (R"({"t":"kon","op":"catalogue"})", [&] (const std::string& r) { f << r << "\n"; });
+        dump();
+        return 0;
+    }
     if (argc >= 2 && std::string (argv[1]) == "--catalogue")
     {
         for (const auto* d : catalogue())

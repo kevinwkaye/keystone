@@ -633,7 +633,6 @@ void Controller::saveSettings() const
     j["captureShort"] = s->captureShort;
     j["space"] = s->spaceFile;
     j["rig"] = s->rig;
-    j["kon"] = s->kon;   // Konsole is up (0.7.0); its own state comes as konState
     j["footMode"] = s->footMode;
     j["gigLock"] = s->gigLock;
     j["myDefaults"] = s->myDefaults;
@@ -1874,6 +1873,7 @@ std::string Controller::stateJson() const
     j["bank"] = s->bank;
     j["tapping"] = s->tapArmed;
     j["rig"] = s->rig;
+    j["kon"] = s->kon;   // Konsole is up (0.7.6: in the state the phone gets, where it always belonged); its own state comes as konState
     j["footMode"] = s->footMode;
     j["maxEntries"] = kMaxEntries;
     {

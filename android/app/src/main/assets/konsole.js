@@ -22,7 +22,7 @@ var KON = (function () {
   function blockBy(uid) { if (!K) return null; for (var i = 0; i < K.blocks.length; i++) if (K.blocks[i].uid === uid) return K.blocks[i]; return null; }
   function defOf(b) { return CAT && b ? CAT[b.type] : null; }
   function sec(s) { return (K ? K.blocks : []).filter(function (b) { return b.sec === s; }); }
-  function load() { var m = A.S.meter && A.S.meter.kon; return m ? Math.round(m.total) : null; }
+  function load() { if (!A) return null; var m = A.S.meter && A.S.meter.kon; return m ? Math.round(m.total) : null; }
 
   // ---- values ----
   function fmt(p, v) {
@@ -447,6 +447,7 @@ var KON = (function () {
     CATS.forEach(function (d) { CAT[d.type] = d; });
   }
   function meters() {
+    if (!A) return;   // before Konsole has drawn once (0.7.6)
     var l = load();
     var el = document.getElementById('kLoad'), bar = document.getElementById('kLoadBar');
     if (el) el.textContent = l == null ? '--' : Math.max(0, Math.min(100, l)) + '%';
