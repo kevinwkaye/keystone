@@ -305,6 +305,16 @@ public:
             Array<File> dirs { mine, File::getSpecialLocation (File::currentExecutableFile).getSiblingFile ("Pedals") };
             rack->setFolders (dirs, mine.getChildFile ("Settings"));
             Logger::writeToLog ("Kaleidoscope: " + String ((int) rack->installed().size()) + " pedals installed");
+            // Konsole's two pedal slots (0.7.4): the same pedals, set up for a guitar, with
+            // settings of their own so Kaleidoscope's bass settings never reach them
+            for (int i = 0; i < ks::kon::kMaxPedals; ++i)
+            {
+                konRacks[(size_t) i] = std::make_unique<PedalRack>();
+                konRacks[(size_t) i]->setGuitar (true);
+                konRacks[(size_t) i]->setFolders (dirs, mine.getChildFile ("Konsole settings"));
+                konHosts[(size_t) i].rack = konRacks[(size_t) i].get();
+                engine.konsole().setPedalHost (i, &konHosts[(size_t) i]);
+            }
         }
         pedals.load();
         controller = std::make_unique<ks::Controller> (engine, home.getFullPathName().toStdString(), captures.getFullPathName().toStdString());
@@ -319,6 +329,7 @@ public:
 #endif
 
         audio = std::make_unique<AudioHost> (engine, keeper, rack.get());
+        for (auto& r : konRacks) audio->konsoleRacks.push_back (r.get());
         if (args.contains ("--list-devices")) Logger::writeToLog ("Audio devices:\n" + audio->deviceList());
         audio->onBufferStepLearnt = [this] (int step)
         {
@@ -431,6 +442,8 @@ public:
         watchApk.stop();
         if (audio) audio->stop();
         if (rack) rack->shutdown();   // keeps the pedal's settings for next time
+        for (int i = 0; i < ks::kon::kMaxPedals; ++i) engine.konsole().setPedalHost (i, nullptr);
+        for (auto& r : konRacks) if (r) r->shutdown();
         if (housekeeping) housekeeping->stopThread (2000);
         projector.reset();
         midi.reset();
@@ -440,6 +453,7 @@ public:
 #endif
         audio.reset();
         rack.reset();
+        for (auto& r : konRacks) r.reset();
         controller.reset();
         theApp = nullptr;
         history.flush();
@@ -685,6 +699,23 @@ private:
         controller->kalParams = [this] { return rack ? rack->paramsJson() : std::string ("[]"); };
         controller->onKalSet = [this] (int i, float v) { if (rack) rack->setParam (i, v); };
         controller->onKalMode = [this] (bool on) { if (rack) rack->setMode (on); };
+        // Konsole's Kaleidoscope pedals (0.7.4)
+        {
+            auto& kr = controller->konsoleRig();
+            kr.pedalsInstalled = [this] { return rack ? rack->installed() : std::vector<std::string>(); };
+            kr.loadPedal = [this] (int slot, const std::string& id, const std::vector<std::string>& names, std::vector<float>* cur, std::string& error)
+            {
+                if (slot < 0 || slot >= ks::kon::kMaxPedals || ! konRacks[(size_t) slot]) { error = "No pedals here"; return false; }
+                auto& r = *konRacks[(size_t) slot];
+                if (id == r.loadedId() && ! id.empty()) { if (cur) *cur = r.controlValues(); return true; }
+                const bool ok = r.load (id, error, names);
+                if (ok && cur) *cur = r.controlValues();
+                if (! id.empty() || ok) Logger::writeToLog ("Konsole pedal " + String (slot + 1) + ": " + (id.empty() ? String ("put away") : (ok ? "loaded " : "couldn't load ") + String (id) + (ok ? String() : ": " + String (error))));
+                return ok;
+            };
+            kr.pedalParams = [this] (int slot) { return slot >= 0 && slot < ks::kon::kMaxPedals && konRacks[(size_t) slot] ? konRacks[(size_t) slot]->paramsJson() : std::string ("[]"); };
+            kr.pedalParam = [this] (int slot, int i, float v) { if (slot >= 0 && slot < ks::kon::kMaxPedals && konRacks[(size_t) slot]) konRacks[(size_t) slot]->setParam (i, v); };
+        }
         // Konsole (0.7.0): the projector rests while the guitar rig is up
         controller->onKonMode = [this] (bool on)
         {
@@ -1344,6 +1375,17 @@ private:
     std::unique_ptr<ks::Controller> controller;
     std::unique_ptr<ChildProcess> wifiProcess;   // the laptop's own network (Tools\Keystone Wi-Fi.ps1)
     std::unique_ptr<PedalRack> rack;   // Kaleidoscope's pedal (declared before the audio, so it outlives it)
+    // Konsole's pedal slots (0.7.4): Konsole plays them from inside the engine, through these
+    struct KonHost : ks::kon::PedalHost
+    {
+        PedalRack* rack = nullptr;
+        void process (const char* pedal, float* io, int n, double bpm, const float* controls, int count) override
+        {
+            if (rack != nullptr) rack->processInsert (pedal, io, n, bpm, controls, count);
+        }
+    };
+    std::array<std::unique_ptr<PedalRack>, ks::kon::kMaxPedals> konRacks;
+    std::array<KonHost, ks::kon::kMaxPedals> konHosts;
     std::unique_ptr<AudioHost> audio;
     std::unique_ptr<DirectMidiInput> midi;
     std::unique_ptr<Housekeeping> housekeeping;

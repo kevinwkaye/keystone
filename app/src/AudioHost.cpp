@@ -206,6 +206,7 @@ void AudioHost::audioDeviceAboutToStart (AudioIODevice* dev)
     engine.prepare (sr, std::max (16, std::min (bs, 256)));
     keeper.prepare (sr);
     if (rack != nullptr) rack->prepare (sr, std::max (bs, 16));
+    for (auto* r : konsoleRacks) if (r != nullptr) r->prepare (sr, std::max (16, std::min (bs, 256)));   // the engine's block size
     currentBuffer.store (bs);
     currentRate.store (sr);
     // round trip: device's own input and output latency plus the engine's alignment

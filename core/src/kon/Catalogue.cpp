@@ -10,6 +10,7 @@
 #include "Reverbs.h"
 #include "Weird.h"
 #include "KeystoneBlocks.h"
+#include "KalPedals.h"
 
 #include "../../third_party/nlohmann/json.hpp"
 
@@ -36,6 +37,37 @@ namespace
 {
 struct Entry { const BlockDef& (*def)(); std::function<std::unique_ptr<Block>()> make; };
 template <typename T> std::unique_ptr<Block> mk() { return std::make_unique<T>(); }
+} // namespace
+
+// Kaleidoscope's pedals (0.7.4): one block type per pedal, built from its table entry
+const BlockDef& kalDef (size_t i)
+{
+    static const std::vector<BlockDef> defs = []
+    {
+        static const char* kIds[] = { "k0", "k1", "k2", "k3", "k4", "k5" };
+        static const char* sIds[] = { "s0", "s1", "s2" };
+        static std::vector<std::string> types;   // the strings the defs point at
+        types.reserve (kalPedals().size());
+        std::vector<BlockDef> v;
+        for (const auto& p : kalPedals())
+        {
+            types.push_back (kalType (p));
+            BlockDef d { types.back().c_str(), p.name, Category::Kaleidoscope, Flow::Insert, p.blurb, p.inspired, {}, p.costPct, p.costPct >= 8.0f, false, 0.0f, 3 };
+            for (size_t k = 0; k < p.knobs.size(); ++k)
+                if (*p.knobs[k].first) d.params.push_back (ParamDef { kIds[k], p.knobs[k].second, 0, 1, 0.5f, "%" });
+            for (size_t k = 0; k < p.switches.size(); ++k)
+                if (*p.switches[k].first) d.params.push_back (ParamDef { sIds[k], p.switches[k].second, 0, 1, 0, "", PKind::Toggle });
+            v.push_back (std::move (d));
+        }
+        return v;
+    }();
+    return defs[i];
+}
+
+namespace
+{
+template <size_t I> const BlockDef& kalDefAt() { return kalDef (I); }
+template <size_t I> std::unique_ptr<Block> kalMk() { return std::make_unique<KalBlock> (I); }
 
 const std::vector<Entry>& entries()
 {
@@ -63,6 +95,10 @@ const std::vector<Entry>& entries()
         { cloudDef, mk<Cloud> }, { shimmerDef, mk<Shimmer> }, { ksReverbDef, mk<KsReverb> },
         // Weird
         { speckleDef, mk<SpeckleBlock> }, { bitrotDef, mk<BitrotBlock> }, { glossDef, mk<GlossBlock> }, { freezeDef, mk<Freeze> },
+        // Kaleidoscope's pedals (0.7.4), in Kaleidoscope's order
+        { kalDefAt<0>, kalMk<0> }, { kalDefAt<1>, kalMk<1> }, { kalDefAt<2>, kalMk<2> }, { kalDefAt<3>, kalMk<3> },
+        { kalDefAt<4>, kalMk<4> }, { kalDefAt<5>, kalMk<5> }, { kalDefAt<6>, kalMk<6> }, { kalDefAt<7>, kalMk<7> },
+        { kalDefAt<8>, kalMk<8> }, { kalDefAt<9>, kalMk<9> }, { kalDefAt<10>, kalMk<10> }, { kalDefAt<11>, kalMk<11> },
     };
     return e;
 }

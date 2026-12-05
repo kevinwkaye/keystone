@@ -154,6 +154,7 @@ static void blockPresetsCheck()
     int total = 0, missing = 0;
     for (const auto* d : catalogue())
     {
+        if (d->category == Category::Kaleidoscope) continue;   // the pedal keeps its own presets
         const auto& list = blockPresets (d->type);
         if (list.empty()) { ++missing; std::printf ("  note  %s has no presets\n", d->name); continue; }
         Rig base (d->type);
@@ -506,6 +507,22 @@ static std::vector<std::pair<std::string, RigSpec>> listeningRigs()
 // the controller: getting there and back, the footswitches, presets that survive a restart,
 // a real NAM capture
 // ---------------------------------------------------------------------------------------
+// a stand-in for the app's PedalRack: halves what it hears and remembers what it was told
+struct FakePedal : ks::kon::PedalHost
+{
+    std::string loaded;
+    std::vector<std::string> names;
+    std::array<float, 16> seen {};
+    int count = 0, blocks = 0;
+    void process (const char* pedal, float* io, int n, double, const float* controls, int c) override
+    {
+        if (loaded != pedal) return;
+        for (int i = 0; i < n; ++i) io[i] *= 0.5f;
+        for (int i = 0; i < c && i < 16; ++i) seen[(size_t) i] = controls[i];
+        count = c; ++blocks;
+    }
+};
+
 static void controller (const char* capture)
 {
     std::printf ("Konsole in Keystone\n");
@@ -554,6 +571,73 @@ static void controller (const char* capture)
     both (2, 3, false);   // and round to Scenes
     hold (1);
     CHECK (lastKon().value ("name", std::string()) == "Drift", "hold B: the next preset, Drift");
+    // Kaleidoscope pedals as blocks (0.7.4), through stand-in hosts
+    {
+        FakePedal slots[2];
+        int unloads = 0;
+        auto& kr = c->konsoleRig();
+        kr.pedalsInstalled = [] { return std::vector<std::string> { "murmur", "grotto", "jetstream", "speckle" }; };
+        kr.loadPedal = [&] (int slot, const std::string& id, const std::vector<std::string>& names, std::vector<float>* cur, std::string&)
+        {
+            slots[slot].loaded = id; slots[slot].names = names;
+            if (id.empty()) ++unloads;
+            if (cur) cur->assign (names.size(), 0.3f);
+            return true;
+        };
+        kr.pedalParams = [] (int) { return std::string (R"([{"i":0,"name":"Time","v":0.3}])"); };
+        e.konsole().setPedalHost (0, &slots[0]);
+        e.konsole().setPedalHost (1, &slots[1]);
+        auto run = [&] (float sec) { auto in = chord (sec, 0.3f); std::vector<float> o (in.size()); for (size_t i = 0; i < in.size(); i += 64) e.process (in.data() + i, o.data() + i, 64); };
+        auto msg = [&] (const json& m) { c->handleMessage (m.dump(), [] (const std::string&) {}); drain(); };
+        msg ({ { "t", "kon" }, { "op", "catalogue" } });
+        bool seesMurmur = false, seesOil = false, seesSpeckleTwice = false;
+        int speckles = 0;
+        std::string catMsg;
+        c->handleMessage (R"({"t":"kon","op":"catalogue"})", [&] (const std::string& r) { catMsg = r; });
+        drain();
+        if (catMsg.empty()) for (auto it = out.rbegin(); it != out.rend(); ++it) if (it->find ("\"konCatalogue\"") != std::string::npos) { catMsg = *it; break; }
+        if (! catMsg.empty())
+        {
+            const auto cj = json::parse (catMsg);
+            for (const auto& b : cj["blocks"]) { const std::string t = b["type"]; seesMurmur |= t == "kal.murmur"; seesOil |= t == "kal.oilslick"; speckles += t == "speckle" || t == "kal.speckle"; }
+        }
+        seesSpeckleTwice = speckles > 1;
+        CHECK (seesMurmur && ! seesOil && ! seesSpeckleTwice, "the picker lists the pedals installed here, and Speckle only once");
+        msg ({ { "t", "kon" }, { "op", "add" }, { "type", "kal.murmur" }, { "sec", 3 } });
+        std::string muid;
+        { const auto lk = lastKon(); for (const auto& b : lk["blocks"]) if (b["type"] == "kal.murmur") muid = b["uid"]; }
+        run (0.2f);
+        CHECK (! muid.empty() && slots[0].loaded == "murmur" && slots[0].names.size() == 9 && slots[0].names[0] == "Time",
+               "adding Murmur loads it into the first slot with its nine controls by name");
+        CHECK (slots[0].blocks > 0 && slots[0].count == 9 && std::fabs (slots[0].seen[0] - 0.3f) < 0.01f, "Murmur plays in the grid, starting where the pedal was set (%.2f)", slots[0].seen[0]);
+        msg ({ { "t", "kon" }, { "op", "add" }, { "type", "kal.grotto" }, { "sec", 3 } });
+        CHECK (slots[1].loaded == "grotto", "a second pedal, Grotto, goes in the second slot");
+        msg ({ { "t", "kon" }, { "op", "add" }, { "type", "kal.jetstream" }, { "sec", 3 } });
+        CHECK (c->lastToast() == "TWO KALEIDOSCOPE PEDALS IS THE MOST", "a third is refused (%s)", c->lastToast().c_str());
+        msg ({ { "t", "kon" }, { "op", "set" }, { "uid", muid }, { "i", 0 }, { "v", 0.8 } });
+        run (0.5f);
+        CHECK (std::fabs (slots[0].seen[0] - 0.8f) < 0.01f, "a control changed on the phone reaches the pedal (%.2f)", slots[0].seen[0]);
+        msg ({ { "t", "kon" }, { "op", "pedalParams" }, { "uid", muid } });
+        bool gotAll = false;
+        for (auto& m : out) if (m.find ("\"konPedal\"") != std::string::npos) gotAll = true;
+        CHECK (gotAll, "All controls: the phone gets the pedal's every control");
+        // take them both out again, so the tests after see Drift as it was
+        for (auto& b : json (lastKon()["blocks"])) if (std::string (b["type"]).rfind ("kal.", 0) == 0) msg ({ { "t", "kon" }, { "op", "remove" }, { "uid", b["uid"] } });
+        CHECK (slots[0].loaded.empty() && slots[1].loaded.empty(), "removing them puts both pedals away");
+        msg ({ { "t", "kon" }, { "op", "add" }, { "type", "kal.murmur" }, { "sec", 3 } });
+        const int before = unloads;
+        both (0, 1, true);
+        CHECK (! c->konsole() && unloads > before && slots[0].loaded.empty(), "leaving Konsole puts its pedals away");
+        c->setKonsole (true);
+        drain();
+        CHECK (slots[0].loaded == "murmur", "coming back loads them again");
+        for (auto& b : json (lastKon()["blocks"])) if (std::string (b["type"]).rfind ("kal.", 0) == 0) msg ({ { "t", "kon" }, { "op", "remove" }, { "uid", b["uid"] } });
+        e.konsole().setPedalHost (0, nullptr);
+        e.konsole().setPedalHost (1, nullptr);
+        kr.loadPedal = nullptr;
+        kr.pedalsInstalled = nullptr;
+        kr.pedalParams = nullptr;
+    }
     // the phone: add a block, change a control, save, and it's there after a restart
     c->handleMessage (R"({"t":"kon","op":"add","type":"phaser","sec":3})", [] (const std::string&) {});
     drain();

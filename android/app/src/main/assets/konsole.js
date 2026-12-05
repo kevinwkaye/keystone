@@ -11,7 +11,9 @@ var KON = (function () {
   var CATS = [];             // the catalogue in order
   var view = 'grid', sel = null, pickSec = 1, pickAfter = '', pickCat = 'Mod', valSel = null, more = false, sheet = null;
   var SECS = ['Before the split', 'Lane A', 'Lane B', 'After the blend'];
-  var CATEGORIES = ['Dynamics', 'Drive', 'Amp', 'Cab', 'Mod', 'Filter', 'Pitch', 'Delay', 'Reverb', 'Weird'];
+  var CATEGORIES = ['Dynamics', 'Drive', 'Amp', 'Cab', 'Mod', 'Filter', 'Pitch', 'Delay', 'Reverb', 'Weird', 'Kaleidoscope'];
+  var PEDAL = null;   // a Kaleidoscope pedal's every control (0.7.4): { uid, params }
+  function pedalCount() { return K.blocks.filter(function (b) { return b.type.indexOf('kal.') === 0; }).length; }
   var pendingSet = {}, setTimer = null;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
@@ -130,13 +132,15 @@ var KON = (function () {
 
   // ---- the picker ----
   function pickerScreen() {
-    var cats = CATEGORIES.map(function (c) {
+    var cats = CATEGORIES.filter(function (c) { return c !== 'Kaleidoscope' || CATS.some(function (d) { return d.cat === c; }); }).map(function (c) {
       var full = c === 'Amp' && K.limits.nam >= K.limits.maxNam;
       return '<button type="button" class="k-cat ' + (c === pickCat ? 'on ' : '') + (full ? 'full' : '') + '" data-kcat="' + c + '">' + c + '</button>';
     }).join('');
     var room = K.limits.budget - K.limits.planned;
     var cards = CATS.filter(function (d) { return d.cat === pickCat; }).map(function (d) {
-      var tooMuch = d.cost > room || K.limits.blocks >= K.limits.maxBlocks || (d.nam && K.limits.nam >= K.limits.maxNam);
+      var kal = d.type.indexOf('kal.') === 0;
+      var tooMuch = d.cost > room || K.limits.blocks >= K.limits.maxBlocks || (d.nam && K.limits.nam >= K.limits.maxNam) ||
+        (kal && (pedalCount() >= 2 || K.blocks.some(function (b) { return b.type === d.type; })));
       return '<button type="button" class="k-card' + (tooMuch ? ' off' : '') + '" data-kpick="' + d.type + '"' + (tooMuch ? ' aria-disabled="true"' : '') + '>' +
         '<span class="k-cardname">' + esc(d.name.toUpperCase()) + '</span><span class="small">' + esc(d.blurb) + '</span><span class="small k-from">' + esc(d.from) + '</span>' +
         '<span class="k-cost' + (tooMuch ? ' over' : '') + '">+' + Math.max(1, Math.round(d.cost)) + '%' + (d.heavy ? ' · heavy' : '') + '</span></button>';
@@ -144,7 +148,8 @@ var KON = (function () {
     return '<section class="k-screen">' + header('Add a block', { id: 'grid', label: 'Grid' }, '<span class="k-chip ' + (pickSec === 2 ? 'b' : 'a') + '">' + esc(SECS[pickSec].toUpperCase()) + '</span>') +
       '<div class="k-pick"><div class="k-cats">' + cats + (K.limits.nam >= K.limits.maxNam ? '<span class="small">Amp: the NAM spots are full. The Simple amp still fits.</span>' : '') + '</div>' +
       '<div class="k-cards">' + cards + '</div></div>' +
-      '<span class="small">The figure on each block is what it adds to the Pi\'s load. Konsole keeps a third of the Pi spare.</span></section>';
+      '<span class="small">' + (pickCat === 'Kaleidoscope' ? 'Two Kaleidoscope pedals per preset (' + pedalCount() + ' in now). Each one\'s figure is a first guess until it has run on the Pi, then it\'s the real one.' :
+        'The figure on each block is what it adds to the Pi\'s load. Konsole keeps a third of the Pi spare.') + '</span></section>';
   }
 
   // ---- a block ----
@@ -174,6 +179,11 @@ var KON = (function () {
       '<span class="k-chip ' + (b.sec === 2 ? 'b' : 'a') + '">' + esc(SECS[b.sec].toUpperCase() + ' · ' + d.cat.toUpperCase()) + '</span>' +
       '<button type="button" class="k-on ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>');
     h += '<div class="k-blockbody"><div class="k-col">';
+    if (d.cat === 'Kaleidoscope') {
+      h += '<div class="card k-card2"><span class="label">Kaleidoscope pedal · ' + esc(d.from) + '</span>' +
+        '<span class="small">' + (b.status ? esc(b.status) : 'Its main controls are here, and scenes, movement and the pedal work on them. Everything else it has is under All controls, kept with the pedal.') + '</span>' +
+        '<button type="button" class="k-mini" data-kact="pedalAll">All controls</button></div>';
+    }
     if (d.presets && d.presets.length) {
       h += '<div class="card k-card2"><span class="label">Starting points</span><div class="k-caps">' +
         d.presets.map(function (n, k) { return '<button type="button" class="k-capbtn' + (b.bp === n ? ' on' : '') + '" data-kbp="' + k + '">' + esc(n) + '</button>'; }).join('') +
@@ -338,6 +348,26 @@ var KON = (function () {
       '</div></div></section>';
   }
 
+  // a Kaleidoscope pedal's every control (0.7.4)
+  function pedalScreen() {
+    var b = PEDAL && blockBy(PEDAL.uid), d = defOf(b);
+    if (!b || !d) { view = 'grid'; return gridScreen(); }
+    var rows = !PEDAL.params ? '<p class="small">Asking the pedal</p>' : PEDAL.params.map(function (p) {
+      var ctl;
+      if (p.kind === 'toggle') ctl = '<button type="button" class="k-tog' + (p.v > 0.5 ? ' on' : '') + '" data-kpp="' + p.i + '" data-v="' + (p.v > 0.5 ? 0 : 1) + '">' + esc(p.text || '') + '<span class="k-tsw"></span></button>';
+      else if (p.kind === 'choice') {
+        var n = (p.choices || []).length, k = Math.round(p.v * (n - 1));
+        ctl = '<div class="k-edrow"><button type="button" class="k-mini" data-kpp="' + p.i + '" data-v="' + (n > 1 ? Math.max(0, k - 1) / (n - 1) : 0) + '" aria-label="' + esc(p.name) + ' back">‹</button><span class="flip k-ppv">' + esc(p.text || '') +
+          '</span><button type="button" class="k-mini" data-kpp="' + p.i + '" data-v="' + (n > 1 ? Math.min(n - 1, k + 1) / (n - 1) : 0) + '" aria-label="' + esc(p.name) + ' on">›</button></div>';
+      } else ctl = '<div class="k-edrow"><button type="button" class="k-mini" data-kpp="' + p.i + '" data-v="' + Math.max(0, p.v - 0.05) + '" aria-label="' + esc(p.name) + ' down">−</button><span class="flip k-ppv">' + esc(p.text || '') +
+          '</span><button type="button" class="k-mini" data-kpp="' + p.i + '" data-v="' + Math.min(1, p.v + 0.05) + '" aria-label="' + esc(p.name) + ' up">+</button></div>';
+      return '<div class="k-pprow"><span class="k-ppname">' + esc(p.name) + '</span>' + ctl + '</div>';
+    }).join('');
+    return '<section class="k-screen">' + header(d.name + ': all controls', { id: 'block', label: d.name }) +
+      '<div class="k-pplist">' + rows + '</div>' +
+      '<span class="small">These stay with the pedal in Konsole, apart from Kaleidoscope\'s own settings for it. The main controls on its block page belong to the preset and its scenes.</span></section>';
+  }
+
   function playScreen() {
     if (K.mode === 2) return loopPlay();
     var stomp = K.mode === 1;
@@ -399,6 +429,7 @@ var KON = (function () {
       case 'split': h = splitScreen(); break;
       case 'play': h = playScreen(); break;
       case 'loop': h = loopScreen(); break;
+      case 'pedal': h = pedalScreen(); break;
       case 'presets': h = presetsScreen(); break;
       default: h = gridScreen();
     }
@@ -410,6 +441,7 @@ var KON = (function () {
     K = m;
     if (sel && !blockBy(sel)) { sel = null; if (view === 'block') view = 'grid'; }
   }
+  function onPedal(m) { if (PEDAL && m.uid === PEDAL.uid) { PEDAL.params = m.params || []; if (view === 'pedal') A.refresh(); } }
   function onCatalogue(m) {
     CAT = {}; CATS = m.blocks || [];
     CATS.forEach(function (d) { CAT[d.type] = d; });
@@ -456,6 +488,7 @@ var KON = (function () {
       return true;
     }
     if (d.kmode != null) { send({ op: 'mode', m: +d.kmode }); return true; }
+    if (d.kpp != null && PEDAL) { send({ op: 'pedalParam', uid: PEDAL.uid, i: +d.kpp, v: +d.v }); return true; }
     if (d.kloop) { send({ op: 'loop', cmd: d.kloop }); return true; }
     if (d.kloopset) { var lv = d.v === 'true' ? true : d.v === 'false' ? false : +d.v; send({ op: 'loopSet', k: d.kloopset, v: lv }); if (K) { K.loop = K.loop || {}; K.loop[d.kloopset] = lv; } A.refresh(); return true; }
     if (d.kloopstep) {
@@ -506,6 +539,7 @@ var KON = (function () {
           var lb = blockBy(sel); var same = sec(lb.sec); var idx = same.indexOf(lb);
           send({ op: 'move', uid: sel, sec: lb.sec, at: Math.max(0, idx + (d.kact === 'left' ? -1 : 1)) }); break;
         case 'save': send({ op: 'save' }); break;
+        case 'pedalAll': PEDAL = { uid: sel, params: null }; send({ op: 'pedalParams', uid: sel }); view = 'pedal'; A.refresh(); break;
         case 'copy': send({ op: 'copyPreset' }); break;
         case 'newPreset': send({ op: 'newPreset', name: 'New rig' }); break;
         case 'deletePreset': if (window.confirm ? true : true) send({ op: 'deletePreset' }); break;
@@ -562,5 +596,5 @@ var KON = (function () {
   });
   window.addEventListener('resize', function () { if (A && A.S.konOn) A.refresh(); });
 
-  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, meters: meters, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; } };
+  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, meters: meters, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; } };
 })();

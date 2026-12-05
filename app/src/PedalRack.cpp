@@ -106,8 +106,18 @@ std::unique_ptr<PedalRack::Slot> PedalRack::makeSlot (const std::string& id, std
             s->shown.push_back (param);
         }
     s->last.assign (s->shown.size(), -1.0f);
-    applyBassStart (*s);
-    loadCleanLows (*s);
+    for (const auto& want : wantNames)   // Konsole: the block's controls, by the names the pedal gives them
+    {
+        int at = -1;
+        for (size_t k = 0; k < s->shown.size(); ++k) if (s->shown[k]->getName (64).trim() == String (want)) { at = (int) k; break; }
+        s->mapped.push_back (at);
+    }
+    s->sent.assign (s->mapped.size(), -1.0f);
+    if (! guitar)
+    {
+        applyBassStart (*s);
+        loadCleanLows (*s);
+    }
     prepareSlot (*s);
     return s;
 }
@@ -284,6 +294,21 @@ bool PedalRack::load (const std::string& id, std::string& error)
     return true;
 }
 
+bool PedalRack::load (const std::string& id, std::string& error, const std::vector<std::string>& controls)
+{
+    wantNames = controls;
+    return load (id, error);
+}
+
+std::vector<float> PedalRack::controlValues()
+{
+    std::vector<float> v;
+    auto* s = latest();
+    if (s == nullptr) return v;
+    for (const int at : s->mapped) v.push_back (at >= 0 ? s->shown[(size_t) at]->getValue() : 0.5f);
+    return v;
+}
+
 void PedalRack::finishSwap()
 {
     {
@@ -368,7 +393,9 @@ std::string PedalRack::paramsJson()
             s->last[i] = v;
             arr.append (var (o.get()));
         }
-        // Kaleidoscope's own, after the pedal's: keep the bass's low end clean under it
+        // Kaleidoscope's own, after the pedal's: keep the bass's low end clean under it (not
+        // for Konsole's guitar)
+        if (guitar) return JSON::toString (arr, true).toStdString();
         const int n = (int) s->shown.size();
         DynamicObject::Ptr a (new DynamicObject());
         a->setProperty ("i", n);
@@ -398,7 +425,7 @@ void PedalRack::setParam (int index, float v)
     auto* s = latest();
     if (s == nullptr || index < 0) return;
     const int n = (int) s->shown.size();
-    if (index == n || index == n + 1)   // Keep lows clean, Clean below
+    if (! guitar && (index == n || index == n + 1))   // Keep lows clean, Clean below
     {
         if (index == n) s->lows.on.store (v >= 0.5f);
         else s->lows.hz.store (valueToHz (v));
@@ -549,6 +576,61 @@ void PedalRack::process (const float* in, float* out, int n, bool mute, double b
             if (a > 0.89f) limitGain = 0.89f / std::abs (x);
             else limitGain += (1.0f - limitGain) * release;
             out[pos + i] += mute ? 0.0f : x * limitGain;
+        }
+        pos += len;
+    }
+    gainNow.store (gain);
+}
+
+// Konsole (0.7.4): the pedal as a block in a lane
+void PedalRack::processInsert (const char* pedal, float* io, int n, double bpm, const float* controls, int count)
+{
+    std::unique_lock<std::mutex> l (swapLock, std::try_to_lock);
+    if (! l.owns_lock() || active == nullptr || active->id != pedal) { gainNow.store (0.0f); return; }
+    auto& s = *active;
+    auto& p = *s.plugin;
+    // the block's controls, when they've changed (setValue is the host's automation path)
+    for (int k = 0; k < count && k < (int) s.mapped.size(); ++k)
+    {
+        const int at = s.mapped[(size_t) k];
+        if (at < 0) continue;
+        const float v = jlimit (0.0f, 1.0f, controls[k]);
+        if (std::abs (v - s.sent[(size_t) k]) > 1.0e-5f) { s.shown[(size_t) at]->setValue (v); s.sent[(size_t) k] = v; }
+    }
+    s.midi.clear();
+    const float tgt = target.load();
+    const float stepOut = 1.0f / (0.25f * (float) sr), stepIn = 1.0f / (0.05f * (float) sr);
+    const float release = 1.0f - std::exp (-1.0f / (0.15f * (float) sr));
+    const int chans = s.buf.getNumChannels();
+    for (int pos = 0; pos < n;)
+    {
+        const int len = std::min (n - pos, s.buf.getNumSamples());
+        for (int c = 0; c < chans; ++c)
+        {
+            if (c < s.inChannels) FloatVectorOperations::copy (s.buf.getWritePointer (c), io + pos, len);
+            else FloatVectorOperations::clear (s.buf.getWritePointer (c), len);
+        }
+        AudioBuffer<float> view (s.buf.getArrayOfWritePointers(), chans, len);
+        clock.bpm = jlimit (30.0, 300.0, bpm);
+        clock.sr = sr;
+        p.processBlock (view, s.midi);
+        clock.ppq += (double) len / sr * clock.bpm / 60.0;
+        clock.samples += len;
+        s.midi.clear();
+        const float* L = s.buf.getReadPointer (0);
+        const float* R = s.buf.getReadPointer (s.outChannels > 1 ? 1 : 0);
+        for (int i = 0; i < len; ++i)
+        {
+            gain += gain < tgt ? std::min (stepIn, tgt - gain) : -std::min (stepOut, gain - tgt);
+            const float dry = io[pos + i];
+            float wet = 0.5f * (L[i] + R[i]);
+            if (! std::isfinite (wet)) { wentWrong.store (true); wet = 0.0f; p.reset(); }
+            float x = dry + gain * (wet - dry);
+            // a pedal running away (feedback, runaway, freeze stacks) never gets past -1 dB
+            const float a = std::abs (x * limitGain);
+            if (a > 0.89f) limitGain = 0.89f / std::abs (x);
+            else limitGain += (1.0f - limitGain) * release;
+            io[pos + i] = x * limitGain;
         }
         pos += len;
     }

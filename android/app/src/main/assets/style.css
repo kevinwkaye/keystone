@@ -545,3 +545,9 @@ body.konsole .seg.b button.on { background: var(--teal); color: #06231C; }
 .k-tsw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 8px; background: var(--muted); }
 .k-tog.on .k-tsw { background: var(--teal); }
 .k-tog.on .k-tsw::after { left: 21px; background: #0F1218; }
+
+/* Konsole: a Kaleidoscope pedal's every control (0.7.4) */
+.k-pplist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; overflow-y: auto; min-height: 0; flex: 1; }
+.k-pprow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.k-ppname { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-ppv { min-width: 84px; height: 34px; padding: 0 8px; font-size: 14px; }

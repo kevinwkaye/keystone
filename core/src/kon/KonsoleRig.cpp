@@ -1,6 +1,7 @@
 #include "KonsoleRig.h"
 #include "BlockPresets.h"
 #include "Amps.h"
+#include "KalPedals.h"
 
 #include <algorithm>
 #include <chrono>
@@ -318,7 +319,7 @@ void KonsoleRig::activate (bool on)
     holding = false;
     disarmTap();
     if (on) { applyPreset (true); applyScene (scene, false); loadLoop(); }
-    else saveLoop (true);
+    else { saveLoop (true); unloadPedals(); }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -391,7 +392,7 @@ void KonsoleRig::applyPreset (bool caps)
     applyLoop();
     eng.setTempo (p.value ("bpm", 120.0));
     eng.resetBeat();
-    if (caps && up) loadCaptures();
+    if (caps && up) { loadCaptures(); loadPedals(); }
 }
 
 void KonsoleRig::loadCaptures()
@@ -501,6 +502,66 @@ void KonsoleRig::stepPreset (int dir)
 }
 
 void KonsoleRig::hold (bool on) { holding = on; eng.setHold (on); }
+
+// ---------------------------------------------------------------------------------------
+// Kaleidoscope pedals (0.7.4): the first two pedal blocks in the preset, in its order, go in
+// slots 0 and 1, the same rule Konsole uses to hand each block its host
+// ---------------------------------------------------------------------------------------
+int KonsoleRig::pedalSlot (const std::string& uid) const
+{
+    int n = 0;
+    for (const auto& b : preset()["blocks"])
+    {
+        if (! findKalPedal (b.value ("type", std::string()))) continue;
+        if (b.value ("uid", std::string()) == uid) return n < kMaxPedals ? n : -1;
+        ++n;
+    }
+    return -1;
+}
+
+int KonsoleRig::pedalCount() const
+{
+    int n = 0;
+    for (const auto& b : preset()["blocks"]) if (findKalPedal (b.value ("type", std::string()))) ++n;
+    return n;
+}
+
+bool KonsoleRig::pedalInstalled (const std::string& id) const
+{
+    if (! pedalsInstalled) return false;
+    const auto ids = pedalsInstalled();
+    return std::find (ids.begin(), ids.end(), id) != ids.end();
+}
+
+void KonsoleRig::loadPedals()
+{
+    if (! loadPedal || ! up) return;
+    int slot = 0;
+    for (auto& b : preset()["blocks"])
+    {
+        const auto* kp = findKalPedal (b.value ("type", std::string()));
+        if (kp == nullptr) continue;
+        if (slot >= kMaxPedals) break;
+        std::vector<float> cur;
+        std::string err;
+        const auto names = kalControlNames (*kp);
+        if (! loadPedal (slot, kp->id, names, &cur, err)) { if (toast) toast ("COULDN'T LOAD " + upper (kp->name)); if (log) log ("Konsole: " + std::string (kp->name) + ": " + err); }
+        else if (b.value ("fresh", false) && cur.size() == names.size())
+        {
+            // a block just added starts where the pedal itself is set
+            for (size_t i = 0; i < cur.size(); ++i) { b["v"][i] = cur[i]; eng.setValue (b["uid"], (int) i, cur[i]); }
+            b.erase ("fresh");
+        }
+        ++slot;
+    }
+    for (; slot < kMaxPedals; ++slot) { std::string err; loadPedal (slot, "", {}, nullptr, err); }
+}
+
+void KonsoleRig::unloadPedals()
+{
+    if (! loadPedal) return;
+    for (int slot = 0; slot < kMaxPedals; ++slot) { std::string err; loadPedal (slot, "", {}, nullptr, err); }
+}
 
 int KonsoleRig::mode() const { return std::clamp (preset().value ("mode", 0), 0, 2); }
 
@@ -682,8 +743,11 @@ std::vector<std::string> KonsoleRig::captureFiles() const
 std::string KonsoleRig::catalogueJson() const
 {
     json list = json::array();
+    const auto installed = pedalsInstalled ? pedalsInstalled() : std::vector<std::string>();
     for (const auto* d : catalogue())
     {
+        if (const auto* kp = findKalPedal (d->type))   // only the Kaleidoscope pedals on this Pi
+            if (std::find (installed.begin(), installed.end(), std::string (kp->id)) == installed.end()) continue;
         json ps = json::array();
         for (const auto& p : d->params)
             ps.push_back ({ { "id", p.id }, { "label", p.label }, { "min", p.min }, { "max", p.max }, { "def", p.def }, { "unit", p.unit },
@@ -801,9 +865,16 @@ std::string KonsoleRig::message (const json& m)
         if (d == nullptr) { if (toast) toast ("NO SUCH BLOCK"); return stateJson(); }
         if ((int) p["blocks"].size() >= kMaxBlocks) { if (toast) toast ("14 BLOCKS IS THE MOST"); return stateJson(); }
         if (d->nam && namCount() >= namLimit()) { if (toast) toast ("NAM SPOTS FULL"); return stateJson(); }
+        if (const auto* kp = findKalPedal (type))
+        {
+            if (! pedalInstalled (kp->id)) { if (toast) toast (upper (kp->name) + " ISN'T INSTALLED"); return stateJson(); }
+            if (pedalCount() >= kMaxPedals) { if (toast) toast ("TWO KALEIDOSCOPE PEDALS IS THE MOST"); return stateJson(); }
+            for (const auto& q : p["blocks"]) if (q.value ("type", std::string()) == type) { if (toast) toast (upper (kp->name) + " IS ALREADY IN"); return stateJson(); }
+        }
         if (plannedCost (type) > kBudgetPct) { if (toast) toast ("THAT WOULD OVERLOAD THE PI"); return stateJson(); }
         const int sec = std::clamp (m.value ("sec", 0), 0, 3);
         auto b = blk (newUid(), type, sec);
+        if (findKalPedal (type)) b["fresh"] = true;   // takes the pedal's own settings when it loads
         // after: the uid of the block it goes after; otherwise the end of its section
         const std::string after = m.value ("after", std::string());
         auto& bl = p["blocks"];
@@ -948,6 +1019,16 @@ std::string KonsoleRig::message (const json& m)
     if (op == "sceneName") { const int i = std::clamp (m.value ("i", 0), 0, kScenes - 1); p["scenes"][(size_t) i]["name"] = m.value ("name", std::string()).substr (0, 24); touched(); return stateJson(); }
     if (op == "glide") { p["glide"] = std::clamp (m.value ("bars", 4.0), 0.0, 32.0); touched(); return stateJson(); }
     if (op == "mode") { p["mode"] = std::clamp (m.value ("m", 0), 0, 2); touched(); return stateJson(); }
+    if (op == "pedalParams" || op == "pedalParam")
+    {
+        const std::string uid = m.value ("uid", std::string());
+        const int slot = pedalSlot (uid);
+        if (slot < 0) return {};
+        if (op == "pedalParam") { if (pedalParam) pedalParam (slot, m.value ("i", -1), m.value ("v", 0.0f)); }
+        json params = json::array();
+        if (pedalParams) { try { params = json::parse (pedalParams (slot)); } catch (...) {} }
+        return json { { "t", "konPedal" }, { "uid", uid }, { "params", params } }.dump();
+    }
     if (op == "loop") { loopAction (m.value ("cmd", std::string())); return stateJson(); }
     if (op == "loopSet")
     {

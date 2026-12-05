@@ -138,6 +138,9 @@ var KS = (function () {
       case 'konCatalogue':
         if (window.KON) KON.onCatalogue(m);
         queueRender(); break;
+      case 'konPedal':   // Konsole (0.7.4): a Kaleidoscope pedal's every control
+        if (window.KON) KON.onPedal(m);
+        break;
       case 'kalParams':
         S.kalParams = m.params || []; S.kalId = m.id || '';
         queueRender(); break;

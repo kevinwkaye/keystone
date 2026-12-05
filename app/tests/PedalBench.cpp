@@ -4,6 +4,7 @@
 //   pedal_bench <folder with .vst3 pedals> [report.md]
 #include "PedalRack.h"
 #include "keystone/Pedals.h"
+#include "kon/KalPedals.h"
 
 #include <algorithm>
 #include <cmath>
@@ -158,6 +159,88 @@ int main (int argc, char** argv)
                << "; footswitch B held octave up " << String (upHeld, 3) << ", dry left " << String (dryHeld, 3) << ". Loaded as: " << shown << "\n";
         if (upToe < 0.12 || dryToe > upToe * 0.3) { std::printf ("FAIL divebomb: the expression pedal at toe doesn't shift the note\n"); ok = false; }
         if (upHeld < 0.12 || dryHeld > upHeld * 0.3) { std::printf ("FAIL divebomb: holding B doesn't shift the note\n"); ok = false; }
+    }
+
+    // Konsole (0.7.4): each pedal as a block in a guitar rig. Its block's controls must all be
+    // real controls of the plugin, by name; it must play cleanly as an insert, fading in over
+    // the dry; and a block control must really move the plugin's control
+    {
+        PedalRack kon;
+        const auto konState = File::createTempFile ("konpedalstate");
+        kon.setGuitar (true);
+        kon.setFolders ({ dir }, konState);
+        kon.prepare (48000.0, 64);
+        report << "\n## Konsole\n\nEach pedal as a Konsole block: its block's controls found on the plugin, and its level against the dry guitar.\n\n| Pedal | Controls found | Level | Peak |\n|---|---|---|---|\n";
+        constexpr int m = 64;
+        std::vector<float> io (m), dry (m);
+        for (const auto& kp : ks::kon::kalPedals())
+        {
+            if (std::find (ids.begin(), ids.end(), std::string (kp.id)) == ids.end()) continue;
+            const auto names = ks::kon::kalControlNames (kp);
+            std::string e;
+            if (! kon.load (kp.id, e, names)) { std::printf ("FAIL konsole %s: %s\n", kp.id, e.c_str()); ok = false; continue; }
+            for (int k = 0; k < 50 && ! kon.running(); ++k) MessageManager::getInstance()->runDispatchLoopUntil (10);
+            const auto vals = kon.controlValues();
+            const auto all = JSON::parse (String (kon.paramsJson()));
+            int found = 0;
+            String missing;
+            for (const auto& nm : names)
+            {
+                bool hit = false;
+                if (auto* arr = all.getArray()) for (auto& p : *arr) if (p["name"].toString().trim() == String (nm)) hit = true;
+                if (hit) ++found; else missing << (missing.isEmpty() ? "" : ", ") << nm;
+            }
+            std::vector<float> ctl (vals.begin(), vals.end());
+            double ph = 0, eIn = 0, eOut = 0;
+            float peak = 0;
+            bool fin = true;
+            for (int b = 0; b < 5 * 48000 / m; ++b)
+            {
+                for (int i = 0; i < m; ++i)
+                {
+                    const int sample = b * m + i;
+                    const double t = (sample % 48000) / 48000.0;
+                    ph += 2 * MathConstants<double>::pi * 196.0 / 48000.0;   // a G chord's root, plucked each second
+                    dry[(size_t) i] = io[(size_t) i] = (float) (0.3 * std::exp (-2.0 * t) * (std::sin (ph) + 0.5 * std::sin (1.26 * ph) + 0.4 * std::sin (1.5 * ph)));
+                }
+                kon.processInsert (kp.id, io.data(), m, 120.0, ctl.data(), (int) ctl.size());
+                for (int i = 0; i < m; ++i)
+                {
+                    if (! std::isfinite (io[(size_t) i])) fin = false;
+                    peak = std::max (peak, std::abs (io[(size_t) i]));
+                    if (b > 48000 / m) { eIn += dry[(size_t) i] * dry[(size_t) i]; eOut += io[(size_t) i] * io[(size_t) i]; }
+                }
+                if (b % 64 == 0) MessageManager::getInstance()->runDispatchLoopUntil (1);
+            }
+            const double lvl = 10.0 * std::log10 ((eOut + 1e-12) / (eIn + 1e-12));
+            // a block control moves the plugin: the first knob to the far side of where it is
+            bool moved = true;
+            if (! ctl.empty())
+            {
+                const float want = ctl[0] < 0.5f ? 0.9f : 0.1f;
+                ctl[0] = want;
+                std::fill (io.begin(), io.end(), 0.0f);
+                kon.processInsert (kp.id, io.data(), m, 120.0, ctl.data(), (int) ctl.size());
+                MessageManager::getInstance()->runDispatchLoopUntil (20);
+                const auto after = kon.controlValues();
+                moved = ! after.empty() && std::abs (after[0] - want) < 0.05f;
+            }
+            const auto* info = ks::findPedal (kp.id);
+            const String nm = info != nullptr ? info->name : String (kp.id);
+            std::printf ("konsole %-12s controls %d/%d  level %+5.1f dB  peak %.3f%s%s\n", nm.toRawUTF8(), found, (int) names.size(), lvl, peak,
+                         missing.isEmpty() ? "" : "  missing: ", missing.toRawUTF8());
+            report << "| " << nm << " | " << found << " of " << (int) names.size() << (missing.isEmpty() ? String() : " (missing " + missing + ")") << " | "
+                   << String (lvl, 1) << " dB | " << String (peak, 3) << " |\n";
+            if (found != (int) names.size()) { std::printf ("FAIL konsole %s: controls not on the plugin: %s\n", kp.id, missing.toRawUTF8()); ok = false; }
+            if (! fin) { std::printf ("FAIL konsole %s: output isn't a number\n", kp.id); ok = false; }
+            if (peak > 0.9f) { std::printf ("FAIL konsole %s: got past the safety limiter\n", kp.id); ok = false; }
+            if (! moved) { std::printf ("FAIL konsole %s: a block control didn't reach the plugin\n", kp.id); ok = false; }
+        }
+        std::string e;
+        kon.load ("", e);
+        for (int k = 0; k < 60; ++k) { std::fill (io.begin(), io.end(), 0.0f); kon.processInsert ("", io.data(), m, 120.0, nullptr, 0); MessageManager::getInstance()->runDispatchLoopUntil (10); }
+        kon.shutdown();
+        konState.deleteRecursively();
     }
 
     std::string err;

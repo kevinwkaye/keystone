@@ -29,10 +29,10 @@ struct ParamDef
     bool sync = false;     // a time that can follow the tempo (the block reads Ctx)
 };
 
-enum class Category : uint8_t { Dynamics, Drive, Amp, Cab, Mod, Filter, Pitch, Delay, Reverb, Weird };
+enum class Category : uint8_t { Dynamics, Drive, Amp, Cab, Mod, Filter, Pitch, Delay, Reverb, Weird, Kaleidoscope };
 inline const char* categoryName (Category c)
 {
-    static const char* n[] = { "Dynamics", "Drive", "Amp", "Cab", "Mod", "Filter", "Pitch", "Delay", "Reverb", "Weird" };
+    static const char* n[] = { "Dynamics", "Drive", "Amp", "Cab", "Mod", "Filter", "Pitch", "Delay", "Reverb", "Weird", "Kaleidoscope" };
     return n[(int) c];
 }
 

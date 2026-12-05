@@ -83,6 +83,12 @@ public:
     // loops on the card: the controller's WAV helpers
     std::function<bool (const std::string& file, const std::vector<float>& audio, int rate)> writeLoop;
     std::function<std::vector<float> (const std::string& file)> readLoop;
+    // Kaleidoscope pedals (0.7.4), the app's PedalRacks for Konsole. loadPedal: put a pedal in a
+    // slot ("" puts it away); current gets the named controls' values as the pedal has them
+    std::function<bool (int slot, const std::string& pedal, const std::vector<std::string>& controls, std::vector<float>* current, std::string& error)> loadPedal;
+    std::function<std::vector<std::string>()> pedalsInstalled;
+    std::function<std::string (int slot)> pedalParams;          // the pedal's every control, JSON array
+    std::function<void (int slot, int index, float value)> pedalParam;
 
 private:
     struct Block;
@@ -100,6 +106,11 @@ private:
     void applyLoop();
     std::string loopFile (const nlohmann::json& p) const;
     static std::string newId();
+    void loadPedals();
+    void unloadPedals();
+    int pedalSlot (const std::string& uid) const;   // -1: not a Kaleidoscope block
+    int pedalCount() const;
+    bool pedalInstalled (const std::string& id) const;
 
     nlohmann::json& preset();
     const nlohmann::json& preset() const;

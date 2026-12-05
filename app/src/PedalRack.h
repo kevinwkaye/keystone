@@ -29,6 +29,11 @@ public:
 
     // ---- message thread ----
     bool load (const std::string& id, std::string& error);   // "" puts the pedal away
+    // Konsole (0.7.4): load with the controls a Konsole block works, by name; their values now
+    bool load (const std::string& id, std::string& error, const std::vector<std::string>& controls);
+    std::vector<float> controlValues();
+    // a guitar rig: no bass settings on first load, and the low end never kept clean
+    void setGuitar (bool on) { guitar = on; }
     std::string loadedId() const { return wantedId; }
     std::string paramsJson();                     // the controls of the pedal loaded, as a JSON array
     void setParam (int index, float value01);
@@ -48,6 +53,10 @@ public:
     // adds the pedal into out (mono), fed from in (the clean bass)
     // bpm: the song's tempo, which the pedal sees as the host's (its "sync" follows the song)
     void process (const float* in, float* out, int n, bool mute, double bpm = 120.0);
+    // Konsole (0.7.4): the pedal as an insert. io in, the pedal's whole sound out, faded in over
+    // the dry once it's ready. controls go to the pedal's named controls when they change.
+    // Anything but pedal in the slot leaves io as it is
+    void processInsert (const char* pedal, float* io, int n, double bpm, const float* controls, int count);
     bool running() const { return hasPedal.load(); }
 
 private:
@@ -88,6 +97,8 @@ private:
         int inChannels = 2, outChannels = 2;
         std::vector<juce::AudioProcessorParameter*> shown;   // the controls the phone sees
         std::vector<float> last;                              // for spotting changes
+        std::vector<int> mapped;                              // Konsole: each block control's index in shown, -1 if missing
+        std::vector<float> sent;                              // Konsole: what each block control last set
     };
 
     // The song's tempo as the pedal's host transport: always rolling, 4/4
@@ -137,6 +148,8 @@ private:
     bool swapping = false;
     double swapStarted = 0;
     std::string wantedId;
+    std::vector<std::string> wantNames;   // Konsole: the controls the next slot maps
+    bool guitar = false;
 
     std::atomic<bool> modeOn { false }, hasPedal { false }, wentWrong { false };
     std::atomic<float> target { 0.0f }, gainNow { 0.0f };

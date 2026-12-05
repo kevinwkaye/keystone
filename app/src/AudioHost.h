@@ -62,6 +62,9 @@ private:
     ks::Engine& engine;
     Keeper& keeper;
     PedalRack* rack = nullptr;   // Kaleidoscope's pedal, played after the engine
+public:
+    std::vector<PedalRack*> konsoleRacks;   // Konsole's pedal slots (0.7.4): played inside the engine, only prepared here
+private:
     juce::AudioDeviceManager deviceManager;
     juce::String wantDevice, lastError, openType, openName;
     int wantBuffer = 0;

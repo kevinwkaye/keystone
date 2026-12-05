@@ -1,4 +1,5 @@
 #include "Konsole.h"
+#include "KalPedals.h"
 
 #include <chrono>
 #include <cmath>
@@ -134,6 +135,8 @@ void Konsole::prepare (double sampleRate, int maxBlock_)
     reset();
 }
 
+void Konsole::setPedalHost (int slot, PedalHost* h) { if (slot >= 0 && slot < kMaxPedals) pedalHosts[(size_t) slot].store (h); }
+
 void Konsole::loop (int cmd) { au->looper.request (cmd); }
 void Konsole::setLoop (const LoopSettings& l)
 {
@@ -197,6 +200,7 @@ void Konsole::apply (const RigSpec& spec)
     std::map<std::string, std::unique_ptr<Slot>> next;
     auto* graph = new Graph();
     graph->gen = g;
+    int pedalSlot = 0;
     for (const auto& b : spec.blocks)
     {
         const BlockDef* def = findDef (b.type);
@@ -214,6 +218,11 @@ void Konsole::apply (const RigSpec& spec)
             s->prepare (sr, maxBlock);
         }
         s->section = std::clamp (b.section, 0, 3);
+        if (auto* kb = dynamic_cast<KalBlock*> (s->blk.get()))
+        {
+            kb->setHost (pedalSlot < kMaxPedals ? pedalHosts[(size_t) pedalSlot].load() : nullptr);
+            ++pedalSlot;
+        }
         for (int i = 0; i < s->np; ++i)
         {
             const auto& p = def->params[(size_t) i];

@@ -15,6 +15,7 @@
 #include "Block.h"
 #include "KonDsp.h"
 #include "../Looper.h"
+#include "PedalHost.h"
 
 #include <array>
 #include <atomic>
@@ -114,6 +115,10 @@ public:
     bool loopCopy (std::vector<float>& out) const;
     void loopLoad (const std::vector<float>& audio);
 
+    // Kaleidoscope pedals (0.7.4): the app's hosts, one per slot. The first pedal block in the
+    // preset (in its order) plays through slot 0, the second through slot 1
+    void setPedalHost (int slot, PedalHost* h);
+
     Block* block (const std::string& uid);
     std::vector<BlockCost> costs() const;
     float totalCost() const;          // the sum of what's on, share of one core (percent)
@@ -157,6 +162,7 @@ private:
     std::atomic<bool> holdOn { false }, muteOn { false };
     std::atomic<float> blendShown { 0.5f }, peakA { 0 }, peakB { 0 };
     std::atomic<uint32_t> moveEpoch { 0 };
+    std::array<std::atomic<PedalHost*>, kMaxPedals> pedalHosts {};
     std::atomic<int> loopRec { 0 }, loopSpeed { 1 }, loopD { 0 };
     std::atomic<float> loopCatch { 2 }, loopFree { 1 }, loopWear { 0.3f }, loopDrop { 0 }, loopScr { 0 }, loopLvl { 0 };
     std::atomic<bool> loopAdd { false }, loopMelt { true };
