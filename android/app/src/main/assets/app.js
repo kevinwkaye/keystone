@@ -2117,7 +2117,15 @@ var KS = (function () {
       // Konsole (0.7.0) has its own landscape pages
       document.body.classList.add('konsole');
       document.body.classList.remove('kuddle', 'kal');
+      // keep your place, up and down and along the grid, when Konsole redraws (0.7.7)
+      var kkey = 'kon:' + (KON.viewKey ? KON.viewKey() : ''), ky = window.scrollY;
+      var gw = document.getElementById('kGridWrap'), gx = gw ? gw.scrollLeft : 0;
       app.innerHTML = KON.render({ S: S, send: send, toast: toast, refresh: function () { render(true); } });
+      if (kkey === lastScreenKey) {
+        window.scrollTo(0, ky);
+        var ng = document.getElementById('kGridWrap'); if (ng && gx) ng.scrollLeft = gx;
+      } else window.scrollTo(0, 0);
+      lastScreenKey = 'kon:' + (KON.viewKey ? KON.viewKey() : '');
       strip();
       return;
     }

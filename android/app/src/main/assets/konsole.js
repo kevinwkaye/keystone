@@ -15,6 +15,7 @@ var KON = (function () {
   var PEDAL = null;   // a Kaleidoscope pedal's every control (0.7.4): { uid, params }
   function pedalCount() { return K.blocks.filter(function (b) { return b.type.indexOf('kal.') === 0; }).length; }
   var pendingSet = {}, setTimer = null;
+  var removeArm = null, removeTimer = null;   // the block waiting for its second Remove tap
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
   function send(o) { o.t = 'kon'; return A.send(o); }
@@ -85,18 +86,21 @@ var KON = (function () {
   }
 
   // ---- the grid ----
+  // every block keeps a readable width and the grid scrolls sideways when it's wider than the
+  // phone (0.7.7), rather than squeezing every block onto one screen
+  var COL = 'minmax(136px,1fr)';
   function grid() {
     var pre = sec(0), a = sec(1), b = sec(2), post = sec(3);
     var laneCols = Math.max(a.length, b.length) + 1;
     var cols = ['22px'];
-    pre.forEach(function () { cols.push('minmax(0,1fr)'); });
+    pre.forEach(function () { cols.push(COL); });
     cols.push('32px');
     cols.push('14px');
-    for (var i = 0; i < laneCols; i++) cols.push('minmax(0,1fr)');
+    for (var i = 0; i < laneCols; i++) cols.push(COL);
     cols.push('14px');
-    post.forEach(function () { cols.push('minmax(0,1fr)'); });
+    post.forEach(function () { cols.push(COL); });
     cols.push('32px');
-    var h = '<div class="k-grid" style="grid-template-columns:' + cols.join(' ') + '">';
+    var h = '<div class="k-gridwrap" id="kGridWrap"><div class="k-grid" style="grid-template-columns:' + cols.join(' ') + '">';
     h += '<span class="k-lane a" style="grid-row:1;grid-column:1">A</span><span class="k-lane b" style="grid-row:2;grid-column:1">B</span>';
     var c = 2;
     pre.forEach(function (x) { h += tile(x, '', 'grid-row:1/3;grid-column:' + c); c++; });
@@ -111,7 +115,7 @@ var KON = (function () {
     h += '<button type="button" class="k-join" data-kgo="split" style="grid-row:1/3;grid-column:' + c + '" aria-label="Blend"><span class="k-arm a"></span><span class="k-ring full"></span><span class="k-arm b"></span></button>'; c++;
     post.forEach(function (x) { h += tile(x, '', 'grid-row:1/3;grid-column:' + c); c++; });
     h += addTile(3, post.length ? post[post.length - 1].uid : '', 'grid-row:1/3;grid-column:' + c + ';width:32px');
-    return h + '</div>';
+    return h + '</div></div>';
   }
   function blendNow() {
     var v = K.sceneBlend != null ? K.sceneBlend : K.blend;
@@ -177,7 +181,9 @@ var KON = (function () {
     var mf = flips(main), mo = others(main);
     var h = '<section class="k-screen">' + header(d.name, { id: 'grid', label: 'Grid' },
       '<span class="k-chip ' + (b.sec === 2 ? 'b' : 'a') + '">' + esc(SECS[b.sec].toUpperCase() + ' · ' + d.cat.toUpperCase()) + '</span>' +
-      '<button type="button" class="k-on ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>');
+      '<button type="button" class="k-on ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>' +
+      '<button type="button" class="k-mini danger' + (removeArm === b.uid ? ' armed' : '') + '" data-kact="remove">' +
+        (removeArm === b.uid ? 'Tap again to ' + (d.cat === 'Kaleidoscope' ? 'unload' : 'remove') : d.cat === 'Kaleidoscope' ? 'Unload pedal' : 'Remove') + '</button>');
     h += '<div class="k-blockbody"><div class="k-col">';
     if (d.cat === 'Kaleidoscope') {
       h += '<div class="card k-card2"><span class="label">Kaleidoscope pedal · ' + esc(d.from) + '</span>' +
@@ -214,8 +220,7 @@ var KON = (function () {
     }
     if (valSel && valSel.uid === b.uid) h += valueEditor(b, d, valSel.i);
     h += '<div class="k-actions"><span class="label">Move to</span>' + [0, 1, 2, 3].map(function (s) { return '<button type="button" class="k-mini' + (b.sec === s ? ' on' : '') + '" data-kmovesec="' + s + '">' + ['Before', 'Lane A', 'Lane B', 'After'][s] + '</button>'; }).join('') +
-      '<button type="button" class="k-mini" data-kact="left">◀</button><button type="button" class="k-mini" data-kact="right">▶</button>' +
-      '<button type="button" class="k-mini danger" data-kact="remove">Remove</button></div>';
+      '<button type="button" class="k-mini" data-kact="left">◀</button><button type="button" class="k-mini" data-kact="right">▶</button></div>';
     h += '<span class="small">' + esc(d.from) + '. Tap a number to change it.</span>';
     return h + '</div></div></section>';
   }
@@ -469,7 +474,7 @@ var KON = (function () {
     return false;
   }
   function goView(v) {
-    if (v === 'leave') { A.send({ t: 'konMode', on: false }); return; }
+    if (v === 'leave') { A.send({ t: 'rig', r: 0 }); return; }   // round to Keystone, never the rig under Konsole (0.7.7)
     view = v; valSel = null; sheet = null; more = false;
     A.refresh();
   }
@@ -535,7 +540,15 @@ var KON = (function () {
         case 'onoff': var ob = blockBy(sel); if (ob) { ob.on = !ob.on; send({ op: 'on', uid: sel, on: ob.on }); A.refresh(); } break;
         case 'more': more = !more; A.refresh(); break;
         case 'valDone': valSel = null; A.refresh(); break;
-        case 'remove': send({ op: 'remove', uid: sel }); sel = null; view = 'grid'; A.refresh(); break;
+        case 'remove':
+          // tap twice, so a stray tap mid-song can't take a block out (0.7.7)
+          if (removeArm !== sel) {
+            removeArm = sel; clearTimeout(removeTimer);
+            removeTimer = setTimeout(function () { removeArm = null; if (view === 'block') A.refresh(); }, 3000);
+            A.refresh(); break;
+          }
+          removeArm = null; clearTimeout(removeTimer);
+          send({ op: 'remove', uid: sel }); sel = null; view = 'grid'; A.refresh(); break;
         case 'left': case 'right':
           var lb = blockBy(sel); var same = sec(lb.sec); var idx = same.indexOf(lb);
           send({ op: 'move', uid: sel, sec: lb.sec, at: Math.max(0, idx + (d.kact === 'left' ? -1 : 1)) }); break;
@@ -597,5 +610,5 @@ var KON = (function () {
   });
   window.addEventListener('resize', function () { if (A && A.S.konOn) A.refresh(); });
 
-  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, meters: meters, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; } };
+  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, meters: meters, viewKey: function () { return view + ':' + (view === 'block' || view === 'pedal' ? sel || '' : ''); }, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; } };
 })();

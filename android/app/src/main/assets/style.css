@@ -445,6 +445,10 @@ body.konsole .seg.b button.on { background: var(--teal); color: #06231C; }
 .k-chip { height: 28px; padding: 0 10px; border-radius: 14px; background: #33270F; color: var(--amber); font-size: 13px; font-weight: 700; display: flex; align-items: center; letter-spacing: .06em; }
 .k-chip.b { background: #0E2E27; color: var(--teal); }
 .k-grid { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px; flex: 1; min-height: 200px; max-height: 260px; }
+.k-gridwrap { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; margin: 0 calc(-16px - env(safe-area-inset-right)) 0 calc(-16px - env(safe-area-inset-left)); padding: 0 calc(16px + env(safe-area-inset-right)) 4px calc(16px + env(safe-area-inset-left)); flex: none; }
+.k-gridwrap .k-grid { width: max-content; min-width: 100%; height: clamp(200px, 52vh, 260px); max-height: none; flex: none; }
+.k-gridwrap .k-lane { position: sticky; left: 0; z-index: 1; height: 100%; display: flex; align-items: center; background: var(--bg); padding-right: 4px; }
+.k-gridwrap .k-tile { scroll-snap-align: start; }
 .k-lane { align-self: center; font-weight: 700; font-size: 16px; }
 .k-lane.a { color: var(--amber); } .k-lane.b { color: var(--teal); }
 .k-tile { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; padding: 8px; border: none; border-radius: 8px; background: var(--card); color: var(--text); text-align: left; min-height: 44px; min-width: 0; }
@@ -469,6 +473,7 @@ body.konsole .seg.b button.on { background: var(--teal); color: #06231C; }
 .k-mini { min-height: 40px; padding: 0 14px; border: 2px solid #3A4352; border-radius: 8px; background: none; color: var(--text); font-weight: 700; font-size: 13px; letter-spacing: .06em; }
 .k-mini.on { background: var(--amber); border-color: var(--amber); color: #1A1206; }
 .k-mini.danger { border-color: #7A3B30; color: #F0997B; }
+.k-mini.danger.armed { background: #7A3B30; color: #FFE3DA; }
 .k-pick { display: flex; gap: 14px; flex: 1; min-height: 0; }
 .k-cats { width: 230px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-content: start; }
 .k-cat { height: 38px; border: none; border-radius: 8px; background: var(--card); color: var(--text); font-size: 14px; }

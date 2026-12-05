@@ -2950,7 +2950,16 @@ void Controller::handleMessageInner (const std::string& line, const std::functio
         else setKaleidoscope (on);
     }
     else if (t == "kalLoad") loadPedal (m.value ("id", std::string()));
-    else if (t == "konMode") setKonsole (m.value ("on", ! s->kon));
+    else if (t == "konMode")
+    {
+        // leaving Konsole goes round to Keystone (0.7.7), as holding A and B does. Konsole only
+        // put the band rig to sleep, so leaving it used to wake whichever rig was under it, and
+        // from Kuddle that went round Kaleidoscope and Konsole without ever reaching Keystone
+        const bool on = m.value ("on", ! s->kon);
+        if (on) setKonsole (true);
+        else if (s->kon) setRig (0);
+        else queueState();
+    }
     else if (t == "kon")
     {
         const auto r = s->konRig->message (m);

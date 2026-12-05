@@ -747,6 +747,30 @@ static void controller (const char* capture)
     fs::remove_all (dir);
 }
 
+// Leaving Konsole goes round to Keystone (0.7.7, Kevin): from Kuddle, through Kaleidoscope into
+// Konsole, leaving it from the phone woke Kuddle, so the phone's top went round Kuddle,
+// Kaleidoscope and Konsole and never reached Keystone
+static void leaveKonsole()
+{
+    std::printf ("\nLeaving Konsole\n");
+    const fs::path dir = fs::temp_directory_path() / "konsole_leave";
+    fs::remove_all (dir); fs::create_directories (dir / "caps");
+    ks::Engine e; e.prepare (kSr, 64);
+    ks::Controller c (e, dir.string(), (dir / "caps").string());
+    c.load();
+    auto msg = [&] (const char* m) { c.handleMessage (m, [] (const std::string&) {}); c.takeBroadcasts(); };
+    for (const char* leave : { R"({"t":"konMode","on":false})", R"({"t":"rig","r":0})" })
+    {
+        msg (R"({"t":"rig","r":1})");
+        msg (R"({"t":"kal","on":true})");
+        msg (R"({"t":"konMode","on":true})");
+        CHECK (c.konsole() && c.rig() == 1, "Kuddle, Kaleidoscope, then Konsole is up");
+        msg (leave);
+        CHECK (! c.konsole() && ! c.kaleidoscope() && c.rig() == 0 && e.meters().rig == 0, "leaving with %s lands on Keystone (rig %d)", leave, c.rig());
+    }
+    fs::remove_all (dir);
+}
+
 int main (int argc, char** argv)
 {
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
@@ -788,6 +812,7 @@ int main (int argc, char** argv)
     drivesAndAliasing();
     grid();
     wholeRig();
+    leaveKonsole();
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     std::ofstream ("bench-konsole.md") << "# Konsole bench\n\nCPU is the share of one core on the build machine at 48 kHz, 128-sample blocks.\n\n" << report;
     return failures == 0 ? 0 : 1;
