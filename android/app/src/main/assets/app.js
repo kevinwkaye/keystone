@@ -62,9 +62,10 @@ var KS = (function () {
         S.namAvailable = m.namAvailable; S.footswitch = m.footswitch; S.audio = m.audio; S.keeperLive = m.keeperLive; S.wifi = m.wifi || null; S.powerCan = !!m.powerCan;
         S.kal = m.kal || { on: false, loaded: '', pick: 0, installed: [], gigLock: false };
         S.loopMode = !!m.loopMode;
-        if (!!m.kon !== !!S.konOn) {
+        var konNow = !!m.kon || m.rig === 3;   // rig 3 is Konsole too (0.7.5): never draw Keystone's page for it
+        if (konNow !== !!S.konOn) {
           // Konsole up or down: the phone may turn on its side while it's up
-          S.konOn = !!m.kon;
+          S.konOn = konNow;
           if (window.KON) KON.reset();
           try { if (window.KeystoneNative && KeystoneNative.setOrientation) KeystoneNative.setOrientation(S.konOn ? 'sensor' : 'portrait'); } catch (e) {}
           if (S.konOn) { send({ t: 'kon', op: 'state' }); send({ t: 'kon', op: 'catalogue' }); }
@@ -91,6 +92,7 @@ var KS = (function () {
       case 'meter':
         S.meter = m;
         if (S.konOn && window.KON) { KON.meters(); break; }
+        if (m.rig === 3 && !S.konOn) { send({ t: 'state' }); break; }   // Konsole's up but this phone missed it: ask again (0.7.5)
         if (m.bank != null && m.bank !== S.bank) { S.bank = m.bank; queueRender(true); }
         if (m.rig != null && m.rig !== S.rig) { S.rig = m.rig; queueRender(); }
         if (m.tuner) tunerState(true); else if (S.tuner) tunerState(false);
@@ -1959,8 +1961,8 @@ var KS = (function () {
       ? '<button type="button" class="wide" disabled>' + esc(sel.name) + ' is loaded</button>'
       : '<button type="button" class="wide" data-act="kalLoad" style="background:' + sel.colour + ';color:#111111">Load ' + esc(sel.name) + '</button>';
     return '<section class="screen">' +
-      '<div class="top"><button type="button" class="brand rig" data-act="rig" aria-label="Switch to Keystone">' + HEV_BADGE +
-      '<span style="display:flex;flex-direction:column;align-items:flex-start;gap:3px"><span class="title">Kaleidoscope</span><span class="swap">TAP FOR KEYSTONE</span></span></button><span class="tops">' + pill() + '</span></div>' +
+      '<div class="top"><button type="button" class="brand rig" data-act="rig" aria-label="Switch to ' + rigNext().name + '">' + HEV_BADGE +
+      '<span style="display:flex;flex-direction:column;align-items:flex-start;gap:3px"><span class="title">Kaleidoscope</span><span class="swap">TAP FOR ' + rigNext().name.toUpperCase() + '</span></span></button><span class="tops">' + pill() + '</span></div>' +
       (lm ? '<section class="card" style="flex-direction:row;align-items:center;gap:14px">' + kalFlip(lm.name.charAt(0), lm.colour) +
         '<span style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0"><span class="label">Loaded now</span><span style="font-size:22px;font-weight:700">' + esc(lm.name) + '</span><span class="small">' + esc(lm.from) + '</span>' + (S.kalId === loaded ? kalDots(loaded) : '') + '</span>' +
         '<button type="button" class="wide" style="height:44px;padding:0 16px" data-go="tone">Controls</button></section>'
