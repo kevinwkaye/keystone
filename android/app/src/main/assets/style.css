@@ -528,7 +528,7 @@ body.konsole .seg.b button.on { background: var(--teal); color: #06231C; }
 .k-glide { display: flex; flex-direction: column; gap: 6px; width: 380px; }
 .k-bpm { width: 72px; height: 40px; font-size: 20px; }
 .k-holdbar { border-radius: 10px; background: var(--teal); color: #06231C; text-align: center; font-weight: 700; font-size: 28px; letter-spacing: .2em; padding: 10px; }
-.k-plist { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.k-plist { display: flex; flex-direction: column; gap: 6px; flex: 1 1 280px; height: auto; }   /* full height, the page scrolls: as a scroll box it squashed to one row (0.7.8) */
 .k-prow { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 10px; border: none; border-radius: 8px; background: var(--card); color: var(--text); font-size: 17px; text-align: left; }
 .k-prow .flip { width: 36px; height: 36px; font-size: 18px; }
 .k-prow.on { outline: 2px solid var(--amber); }
