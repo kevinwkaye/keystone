@@ -84,7 +84,7 @@ var KS = (function () {
       case 'health':
         S.health = m; S.healthAt = Date.now();
         var pk = JSON.stringify(m.proj || null), pch = pk !== S.projKey; S.projKey = pk;
-        if (S.screen === 'health' || (pch && (S.screen === 'visuals' || S.screen === 'play'))) queueRender(true); else strip();
+        if (onRig() || (pch && (S.screen === 'visuals' || S.screen === 'play'))) queueRender(true); else strip();
         break;
       case 'pong':
         if (m.ts) S.rtt = Date.now() - m.ts;
@@ -97,7 +97,7 @@ var KS = (function () {
         if (m.rig != null && m.rig !== S.rig) { S.rig = m.rig; queueRender(); }
         if (m.tuner) tunerState(true); else if (S.tuner) tunerState(false);
         roomSync(m.rec);
-        if (S.screen === 'health') { var bfk = JSON.stringify(m.bf || null) + '|' + m.buf; if (bfk !== S.bfKey) { S.bfKey = bfk; queueRender(true); } }
+        if (onRig()) { var bfk = JSON.stringify(m.bf || null) + '|' + m.buf; if (bfk !== S.bfKey) { S.bfKey = bfk; queueRender(true); } }
         if (S.screen === 'recorder' || (S.screen === 'take' && (m.listen || S.making))) queueRender(true);
         else if (S.screen === 'listen') { /* the player updates its own row */ }
         else { var rp = document.getElementById('recPill'), want = recPill(); if (rp ? rp.outerHTML !== want : want) queueRender(true); }
@@ -525,8 +525,11 @@ var KS = (function () {
       // the watch too, if it's behind and that's switched on
       if (watchAuto() && watchNew()) setTimeout(function () { startWatchUpdate(); }, 300);
     }
-    if (S.screen === 'health' || S.screen === 'pairWatch') render(true);
+    if (onRig() || S.screen === 'pairWatch') render(true);
   }
+  // Rig and the pages behind its tiles (Updates, Files...) both follow the Pi's news (0.7.9:
+  // since 0.6.23 put Updates behind a tile, its progress bar only moved when you tapped)
+  function onRig() { return S.screen === 'health' || S.screen === 'rigsub'; }
   function asset(re) { for (var i = 0; i < S.upd.assets.length; i++) if (re.test(S.upd.assets[i].name)) return S.upd.assets[i]; return null; }
 
   // ---- Update watch: the phone installs the watch app over the watch's wireless debugging
@@ -681,12 +684,12 @@ var KS = (function () {
   }
   function onReport(m) {
     S.report = m;
-    if (S.screen === 'health') queueRender(true);
+    if (onRig()) queueRender(true);
   }
   function onFiles(m) {
     var was = S.files;
     S.files = m;
-    if (S.screen === 'health') queueRender(true);
+    if (onRig()) queueRender(true);
     // the capture and space lists include anything new
     if (was && was.busy && !m.busy) send({ t: 'hello', client: 'android', v: 1 });
   }
@@ -2148,7 +2151,10 @@ var KS = (function () {
     document.body.classList.toggle('kal', kalOn());
     var key = S.screen + (S.module || '');
     var y = window.scrollY;
+    // a fold you opened (Other ways to update, Type the address) stays open through a redraw
+    var openDet = key === lastScreenKey ? Array.prototype.map.call(app.querySelectorAll('details'), function (d) { return d.open; }) : [];
     app.innerHTML = html;
+    if (openDet.length) Array.prototype.forEach.call(app.querySelectorAll('details'), function (d, i) { if (openDet[i]) d.open = true; });
     if (key === lastScreenKey) window.scrollTo(0, y); else window.scrollTo(0, 0);
     lastScreenKey = key;
     if (S.sel) sheet();

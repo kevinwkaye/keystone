@@ -28,6 +28,7 @@ import java.util.List;
  * internet), kept awake, linked to Keystone on the hotspot.
  */
 public class MainActivity extends Activity {
+    private static final java.util.regex.Pattern REPORT_LINE = java.util.regex.Pattern.compile("\"t\"\\s*:\\s*\"report(Chunk|Ack|Ready)\"");
     private WebView web;
     private Link link;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -104,7 +105,9 @@ public class MainActivity extends Activity {
                     try { files.onAck(new JSONObject(line)); } catch (Exception ignored) { }
                     return;
                 }
-                if (line.contains("\"t\":\"reportChunk\"") || line.contains("\"t\":\"reportAck\"") || line.contains("\"t\":\"reportReady\"")) {
+                // the Pi writes these with JUCE, which puts a space after the colon ("t": "reportAck"), so
+                // the old exact match never caught them and Send report always said Keystone didn't answer (0.7.9)
+                if (REPORT_LINE.matcher(line).find()) {
                     reports.onLine(line);
                     return;
                 }
