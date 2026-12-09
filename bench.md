@@ -9,7 +9,7 @@
 | Measure | Result | Mark |
 |---|---|---|
 | Noise floor, song default | -240.0 dBFS | under -120 |
-| Noise floor, everything on | -145.8 dBFS | under -120 |
+| Noise floor, everything on | -150.6 dBFS | under -120 |
 | Aliasing, Clean path (reference) | -122.3 dB | under -110 |
 | Aliasing, Drive, model, 2.1 kHz hard | -79.1 dB | under -78 |
 | Aliasing, Drive, model, 330 Hz hard | -77.1 dB | under -76 |
@@ -25,25 +25,25 @@
 | Level jump, Valve preamp on | +1.3 dB | within 2.0 |
 | Level jump, Dimension on | +0.0 dB | within 1.0 |
 | Level jump, Low compressor on | +1.5 dB | within 2.0 |
-| Level jump, Envelope filter on | -1.2 dB | within 2.0 |
-| Level jump, Wah on | -1.7 dB | within 2.5 |
-| Level jump, Grains on | +0.4 dB | within 1.0 |
+| Level jump, Envelope filter on | -0.8 dB | within 2.0 |
+| Level jump, Wah on | -0.1 dB | within 2.5 |
+| Level jump, Grains on | +0.2 dB | within 1.0 |
 | Level jump, Delay on | +0.0 dB | within 1.0 |
 | Level jump, Reverb on | +0.0 dB | within 1.0 |
 | Clicks, worst switch (Preamp on) | 1.29x steady | 1.6x or 3 |
-| Tail block cost against playing | 1.04x | under 1.5x |
+| Tail block cost against playing | 0.87x | under 1.5x |
 
 | Case | 64 samples | 128 samples |
 |---|---|---|
-| Song default, modelled drive | 3.7% | 3.3% |
-| Everything on, Bloom at 80% | 13.8% | 12.7% |
-| Everything on, light effects | 11.2% | 11.5% |
-| Everything on, tape delay and Haze grains | 11.6% | 11.5% |
-| Everything on, Cloud reverb | 12.9% | 12.4% |
-| Everything on, Impulse reverb (2 s) | 12.6% | 11.5% |
-| Everything on, Galaxy delay and Arp grains | 13.6% | 12.6% |
-| Groove: wah, auto filter and Dimension | 3.6% | 3.6% |
-| Kuddle, Voodoo (Keystone asleep) | 2.1% | 1.8% |
-| Kuddle with the room on | 2.0% | 1.9% |
+| Song default, modelled drive | 5.2% | 4.5% |
+| Everything on, Bloom at 80% | 12.4% | 12.4% |
+| Everything on, light effects | 11.4% | 11.6% |
+| Everything on, tape delay and Haze grains | 14.5% | 11.9% |
+| Everything on, Cloud reverb | 14.4% | 13.6% |
+| Everything on, Impulse reverb (2 s) | 13.3% | 11.3% |
+| Everything on, Galaxy delay and Arp grains | 16.5% | 15.6% |
+| Groove: wah, auto filter and Dimension | 5.7% | 5.7% |
+| Kuddle, Voodoo (Keystone asleep) | 2.0% | 2.3% |
+| Kuddle with the room on | 2.5% | 1.9% |
 
 CPU is the share of one core for one Keystone at 48 kHz, measured on the build machine.

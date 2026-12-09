@@ -107,6 +107,7 @@ struct Engine::Impl
     // you were playing at while it's on, without changing its own balance (0.7.10)
     Biquad spkPreHp, spkPreShelf, spkPostHp, spkPostShelf;
     float spkPre = 0, spkPost = 0, spkTrim = 1;
+    std::atomic<bool> spkKeep { true };
     Biquad flPreHp, flPreShelf, flPostHp, flPostShelf;   // the envelope filter on the whole bass, the same way
     float flPre = 0, flPost = 0, flTrim = 1;
     MonoDimension dim;
@@ -1023,7 +1024,7 @@ void Engine::process (const float* in, float* out, int numSamples)
                 {
                     // level kept with Speckle on, as ears weigh it: only ever down, and back to
                     // where it was over a second once it's off
-                    const bool spkOn = Vb (v, P::GrOn);
+                    const bool spkOn = Vb (v, P::GrOn) && d.spkKeep.load (std::memory_order_relaxed);
                     const float pre = d.spkPreShelf.process (d.spkPreHp.process (without));
                     const float post = d.spkPostShelf.process (d.spkPostHp.process (o));
                     float want = 1.0f;
@@ -1166,6 +1167,8 @@ void Engine::process (const float* in, float* out, int numSamples)
         d.limRed.store (d.limiter.reductionDb());
     }
 }
+
+void Engine::setSpeckleLevelKeep (bool on) { impl->spkKeep.store (on, std::memory_order_relaxed); }
 
 void Engine::idle()
 {

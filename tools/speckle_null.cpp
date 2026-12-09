@@ -89,6 +89,9 @@ static std::vector<float> runKeystone (const std::vector<float>& in, int effect,
     // the safety limiter is off: it acts on dry and Speckle together, so taking Speckle
     // away changes what it does and the subtraction below would not be Speckle alone.
     e.setParam (P::OutLimit, 0);
+    // Speckle's level keeping (0.7.10) turns the whole sound down a touch while it's on, which
+    // the subtraction would count as Speckle: off here, so this compares Speckle itself
+    e.setSpeckleLevelKeep (false);
     std::vector<float> out (in.size());
     for (size_t i = 0; i < in.size(); i += kBlk)
     {

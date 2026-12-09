@@ -173,6 +173,9 @@ public:
 
     // ---- housekeeping thread ----
     void idle();
+    // Speckle's level keeping (0.7.10) on or off. Off only for the Speckle null check, which
+    // takes Keystone's sound without Speckle away from its sound with it to compare with the plugin
+    void setSpeckleLevelKeep (bool on);
 
     // For tests: run idle work synchronously.
     void runIdleNow() { idle(); }
