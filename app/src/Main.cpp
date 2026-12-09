@@ -474,7 +474,23 @@ public:
         if (m.isController()) { cc = m.getControllerNumber(); val = m.getControllerValue(); }
         else if (m.isNoteOnOrOff()) { cc = 128 + m.getNoteNumber(); val = m.isNoteOn() ? 127 : 0; }
         else if (m.isProgramChange()) { cc = 256 + m.getProgramChangeNumber(); val = 127; }
-        else return;
+        else
+        {
+            // anything else (SysEx, pitch bend, aftertouch...) goes in the log too, so a report shows
+            // whether a footswitch's own combo sends something Keystone doesn't read (0.7.10).
+            // Clock, active sensing and the like are left out: they'd flood the log
+            if (m.isMidiClock() || m.isActiveSense() || m.isMidiStart() || m.isMidiStop() || m.isMidiContinue() || m.isSongPositionPointer()) return;
+            static std::atomic<int> otherLogged { 0 };
+            if (otherLogged.fetch_add (1) >= 300) return;   // a device streaming something can't fill the log
+            const double at = Time::getMillisecondCounterHiRes();
+            const double gap = at - lastRawFs.exchange (at);
+            const String desc = m.getDescription().substring (0, 120), hex = String::toHexString (m.getRawData(), jmin (m.getRawDataSize(), 24));
+            MessageManager::callAsync ([desc, hex, gap]
+            {
+                Logger::writeToLog ("Footswitch in (not read): " + desc + " [" + hex + "]" + (gap < 10000.0 ? ", " + String (roundToInt (gap)) + " ms after the last" : String()));
+            });
+            return;
+        }
         const bool oneShot = cc >= 256;
         const int ch = m.getChannel();
 

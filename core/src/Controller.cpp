@@ -435,6 +435,8 @@ static const std::pair<const char*, std::pair<float, float>> kMoved0619[] = {
     { "drive.edge.gain", { 3.0f, 4.0f } }, { "drive.edge.mode", { 1.0f, 0.0f } },
     { "bitrot.sub", { 0.6f, 0.35f } }, { "bitrot.floorHz", { 1.0f, 2.0f } } };
 
+
+
 // A saved list: the setlist (Keystone's songs and parts) or Kuddle's presets. Values not
 // in the file, or from older versions that have since gone, get today's defaults.
 static std::vector<Controller::Song> readList (const json& j, const std::map<std::string, float>& base, const char* fallback, int max, bool parts)
@@ -483,6 +485,7 @@ static std::vector<Controller::Song> readList (const json& j, const std::map<std
         if (parts && version < 11)
             for (const auto& [id, ab] : kMoved0619)
                 if (std::fabs (song.values[id] - ab.first) < 1.0e-3f) song.values[id] = ab.second;
+
         // setlist version 10 (0.6.7): Gloss is a pad now, and pads sit clean after the
         // preamp. Songs still on the old Into drive default move; ones you'd changed stay.
         if (parts && version < 10 && std::fabs (song.values["gloss.place"]) < 1.0e-3f) song.values["gloss.place"] = 2.0f;
@@ -553,6 +556,29 @@ void Controller::load()
                 auto f = s->myDefaults.find (id);
                 if (f != s->myDefaults.end() && std::fabs (f->second - ab.first) < 1.0e-3f) f->second = ab.second;
             }
+        // setlist version 12 (0.7.10): songs still on Keystone's own default follow the default
+        // you saved, once. Defaults saved before 0.6.19 never reached the songs (Kevin's drone at
+        // 13% and Gloss at 32% stayed at 40% and 70% in every song); a value you'd set for a
+        // song yourself stays
+        if (sl.is_object() && sl.value ("version", 0) < 12 && ! s->myDefaults.empty())
+        {
+            int moved = 0;
+            for (auto& song : s->songs)
+                for (const auto& [id, mine] : s->myDefaults)
+                {
+                    const int i = findParam (id.c_str());
+                    if (i < 0) continue;
+                    const float factory = paramTable()[i].def;
+                    auto f = song.values.find (id);
+                    if (f != song.values.end() && std::fabs (f->second - factory) < 1.0e-4f && std::fabs (mine - factory) > 1.0e-4f)
+                    { f->second = mine; ++moved; }
+                }
+            if (moved > 0)
+            {
+                saveSetlist();
+                if (onLog) onLog ("Songs now follow your saved defaults: " + std::to_string (moved) + " settings moved");
+            }
+        }
     }
     s->recorder->setEnabled (value (P::RecOn) > 0.5f);
 
@@ -606,7 +632,7 @@ void Controller::useBandSetlist (bool backup)
 void Controller::saveSetlist() const
 {
     json j;
-    j["version"] = 11;
+    j["version"] = 12;
     j["current"] = s->current;
     j["songs"] = json::array();
     for (const auto& song : s->songs)
@@ -637,7 +663,7 @@ void Controller::saveSettings() const
     j["gigLock"] = s->gigLock;
     j["myDefaults"] = s->myDefaults;
     j["rooms"] = s->rooms;
-    j["defaultsVersion"] = 11;
+    j["defaultsVersion"] = 12;
     j["wifi"] = { { "on", s->wifiOn }, { "ssid", s->wifiSsid }, { "pass", s->wifiPass } };
     writeJsonAtomic (toPath (dataDir) / "settings.json", j);
 }

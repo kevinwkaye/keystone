@@ -16,13 +16,15 @@ public:
     enum Event { Down, Tap, HoldStart, HoldEnd, ComboAB, ComboCD, ComboHoldAB, ComboHoldCD };
     std::function<void (int sw, Event)> onEvent;
 
-    static constexpr double kHoldSeconds = 0.45, kComboWindow = 0.2, kComboHoldSeconds = 1.0, kInstant = 0.025;
+    static constexpr double kHoldSeconds = 0.45, kComboWindow = 0.4, kWaitWindow = 0.2, kComboHoldSeconds = 1.0, kInstant = 0.025;
     // how long each switch is held before it counts as a hold: B (Gloss, Speckle's Hold) is quicker
     std::array<double, 4> holdSeconds { kHoldSeconds, 0.3, kHoldSeconds, kHoldSeconds };
 
-    // Two switches count as together if the second lands within 200 ms of the first while the
-    // first is still down (0.6.26, was 120 ms): a stomp across two switches of a footswitch that
-    // sends them on their own lands further apart than that. A first switch already let go is a
+    // Two switches count as together if the second lands within 400 ms of the first while the
+    // first is still down (0.7.10, was 200 ms from 0.6.26 and 120 ms before): Kevin's report
+    // showed his E and F landing 56 to 354 ms apart, and every one over 200 ms was lost. While
+    // its partner can still join it, a switch's hold waits for the window to pass, so hold B
+    // (0.3 s) can't start before A lands. A first switch already let go is a
     // tap of its own, so a quick A then B stays two presses.
     // A switch let go within 25 ms of its press is a footswitch sending the whole press at
     // once (a latching switch, a program change, or one that holds a press back until the
@@ -59,7 +61,7 @@ public:
 
         const int partner = sw ^ 1;
         const bool partnerDown = down[(size_t) partner] && ! held[(size_t) partner] && now - downAt[(size_t) partner] < kComboWindow;
-        const bool partnerWaiting = waiting[(size_t) partner] && now - waitAt[(size_t) partner] < kComboWindow;
+        const bool partnerWaiting = waiting[(size_t) partner] && now - waitAt[(size_t) partner] < kWaitWindow;
         if (pairEnabled[(size_t) (sw / 2)] && (partnerDown || partnerWaiting))
         {
             waiting[(size_t) partner] = false;
@@ -121,7 +123,7 @@ public:
     void tick (double now)
     {
         for (int i = 0; i < 4; ++i)
-            if (waiting[(size_t) i] && now - waitAt[(size_t) i] >= kComboWindow)
+            if (waiting[(size_t) i] && now - waitAt[(size_t) i] >= kWaitWindow)
             {
                 waiting[(size_t) i] = false;
                 if (onEvent) onEvent (i, Tap);
@@ -137,7 +139,8 @@ public:
             }
         }
         for (int i = 0; i < 4; ++i)
-            if (down[(size_t) i] && ! held[(size_t) i] && ! combo[(size_t) i] && now - downAt[(size_t) i] >= holdSeconds[(size_t) i])
+            if (down[(size_t) i] && ! held[(size_t) i] && ! combo[(size_t) i]
+                && now - downAt[(size_t) i] >= (pairEnabled[(size_t) (i / 2)] ? std::max (holdSeconds[(size_t) i], kComboWindow) : holdSeconds[(size_t) i]))
             {
                 held[(size_t) i] = true;
                 if (onEvent) onEvent (i, HoldStart);

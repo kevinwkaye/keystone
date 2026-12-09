@@ -36,6 +36,11 @@ static constexpr float kBitStep = 0.85f;
 // Bitrot's level: how long the first playing after switching on takes to land it, and how
 // slowly it follows your playing after that
 static constexpr float kBitSettleSec = 1.5f, kBitHoldSec = 4.0f;
+// Bitrot lands at its level the moment it goes on, rather than starting quiet and swelling up
+// over a second or two (0.7.10). It tracks and learns your level all the time, on or off, so the
+// match is ready before you stomp; the make-up (which needs to hear it on) learns in tens of
+// milliseconds the first time, then holds what it learnt from one switch-on to the next.
+static constexpr float kBitWarmSec = 0.12f, kBitWarmTau = 0.015f;
 // Dynamics at 100%: the synth's level moves this many dB for each dB you play harder
 static constexpr float kBitDynMax = 1.0f;
 // Room EQ (0.6.25): one EQ after everything, on every song, for the room you're playing in.
@@ -94,6 +99,16 @@ struct Engine::Impl
     OutputIron iron;
     EnvFilter filter;
     EnvFilter wah;                 // the pedal wah, its own filter so it stacks with the envelope one
+    // the wah's level against the whole sound, the way ears weigh it (0.7.10): before and after,
+    // bottom end included, so it comes in at the level you were playing at
+    Biquad earPreHp, earPreShelf, earPostHp, earPostShelf;
+    float wahPre = 0, wahPost = 0, wahTrim = 1, wahAvg = 0.0001f, wahGlide = 0.0001f;
+    // Speckle adds its grains on top of your sound: this brings the whole sound back to the level
+    // you were playing at while it's on, without changing its own balance (0.7.10)
+    Biquad spkPreHp, spkPreShelf, spkPostHp, spkPostShelf;
+    float spkPre = 0, spkPost = 0, spkTrim = 1;
+    Biquad flPreHp, flPreShelf, flPostHp, flPostShelf;   // the envelope filter on the whole bass, the same way
+    float flPre = 0, flPost = 0, flTrim = 1;
     MonoDimension dim;
     Grains grains;
     Delay delay;
@@ -127,7 +142,8 @@ struct Engine::Impl
     std::vector<float> glossBuf, glossG, glossKeep, glossSend, bitKeep;
     bool glossWasOn = false;
     DelayLine bitLow;   // the bottom end, lined up with the drive for Bitrot's reference
-    bool bitFresh = true;
+    bool bitFresh = true, bitMakeFresh = true, bitWasOn = false;
+    float bitWarm = 0, bitOnSec = 0;
     // Bitrot's level lands quickly when you switch it on, then holds steady: it learns only
     // while its own gate is open and, once settled, over several seconds, so it no longer
     // rides each note or sinks in the gaps between phrases (0.5.3)
@@ -277,11 +293,21 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     d.drone.prepare (s);
     d.drive.prepare (s, d.maxBlock);
     d.bitrot.prepare (s);
-    d.bitAvg = 1.0f - std::exp (-1.0f / (0.3f * (float) s)); d.bitAvgSlow = 1.0f - std::exp (-1.0f / (kBitHoldSec * (float) s)); d.bitSettle = 0; d.bitSounding = false; d.bitPeakIn = 0; d.bitRefPeak = 0; d.bitPeakFall = std::exp (-1.0f / (3.0f * (float) s)); d.bitEnv = d.bitEnvAvg = 0; d.bitEnvAtt = 1.0f - std::exp (-1.0f / (0.005f * (float) s)); d.bitEnvRel = 1.0f - std::exp (-1.0f / (0.12f * (float) s)); d.bitPowIn = d.bitPowSy = 0; d.bitMatch = 1; d.bitPostPow = 0; d.bitRefS = d.bitOutS = 0; d.bitDryGain = 1; d.bitMake = 1;
+    d.bitAvg = 1.0f - std::exp (-1.0f / (0.3f * (float) s)); d.bitAvgSlow = 1.0f - std::exp (-1.0f / (kBitHoldSec * (float) s)); d.bitSettle = 0; d.bitSounding = false; d.bitPeakIn = 0; d.bitRefPeak = 0; d.bitPeakFall = std::exp (-1.0f / (3.0f * (float) s)); d.bitEnv = d.bitEnvAvg = 0; d.bitEnvAtt = 1.0f - std::exp (-1.0f / (0.005f * (float) s)); d.bitEnvRel = 1.0f - std::exp (-1.0f / (0.12f * (float) s)); d.bitPowIn = d.bitPowSy = 0; d.bitMatch = 1; d.bitPostPow = 0; d.bitRefS = d.bitOutS = 0; d.bitDryGain = 1; d.bitMake = 1; d.bitWarm = d.bitOnSec = 0; d.bitFresh = d.bitMakeFresh = true; d.bitWasOn = false;
     d.preamp.prepare (s);
     d.iron.prepare (s);
     d.filter.prepare (s);
     d.wah.prepare (s);
+    for (auto* b : { &d.earPreHp, &d.earPostHp }) { b->highPass (38.0f, 0.5f, (float) s); b->reset(); }
+    for (auto* b : { &d.earPreShelf, &d.earPostShelf }) { b->highShelf (1500.0f, 4.0f, (float) s); b->reset(); }
+    d.wahPre = d.wahPost = 0; d.wahTrim = 1;
+    for (auto* b : { &d.spkPreHp, &d.spkPostHp }) { b->highPass (38.0f, 0.5f, (float) s); b->reset(); }
+    for (auto* b : { &d.spkPreShelf, &d.spkPostShelf }) { b->highShelf (1500.0f, 4.0f, (float) s); b->reset(); }
+    d.spkPre = d.spkPost = 0; d.spkTrim = 1;
+    for (auto* b : { &d.flPreHp, &d.flPostHp }) { b->highPass (38.0f, 0.5f, (float) s); b->reset(); }
+    for (auto* b : { &d.flPreShelf, &d.flPostShelf }) { b->highShelf (1500.0f, 4.0f, (float) s); b->reset(); }
+    d.flPre = d.flPost = 0; d.flTrim = 1;
+    d.wahAvg = 1.0f - std::exp (-1.0f / (0.4f * (float) s)); d.wahGlide = 1.0f - std::exp (-1.0f / (0.6f * (float) s));
     d.kuddle.prepare (s, d.maxBlock);
     d.kudL.assign ((size_t) d.maxBlock, 0.0f);
     d.kudR.assign ((size_t) d.maxBlock, 0.0f);
@@ -772,8 +798,10 @@ void Engine::process (const float* in, float* out, int numSamples)
                         d.bitRefAcc += (double) r * r;
                     }
                 }
+                // off, it still tracks and learns your level, unheard, so switching on is instant
                 const bool active = Vb (v, P::BitrotOn) || d.bitrotOn.current() > 1.0e-4f;
-                if (! active) { for (int i = 0; i < n; ++i) d.bitrotOn.next(); d.bitFresh = true; d.bitSettle = 0; d.bitSounding = false; d.bitEnv = d.bitEnvAvg = 0; return; }
+                if (Vb (v, P::BitrotOn) && ! d.bitWasOn) d.bitMakeFresh = true;   // switched on: measure afresh
+                d.bitWasOn = Vb (v, P::BitrotOn);
                 float* sy = d.synthBuf.data();
                 for (int i = 0; i < n; ++i) sy[i] = d.cleanBuf[(size_t) i];   // the whole bass, sub included, so it tracks the fundamental
                 d.bitrot.process (sy, n);
@@ -802,7 +830,10 @@ void Engine::process (const float* in, float* out, int numSamples)
                 // settling: the first moments of playing find the level quickly; after that it
                 // holds, following only slow changes in how hard you play
                 const bool settling = d.bitSettle < kBitSettleSec;
-                const float matchRate = settling ? d.bitAvg * 0.25f : d.bitAvgSlow;
+                const bool warm = d.bitWarm < kBitWarmSec;
+                const float warmRate = 1.0f - std::exp (-1.0f / (kBitWarmTau * d.sr));
+                const float powRate = warm ? warmRate : d.bitAvg;
+                const float matchRate = warm ? warmRate : settling ? d.bitAvg * 0.25f : d.bitAvgSlow;
                 const bool learn = d.bitSounding && ! d.bitHold;
                 const float dyn = V (v, P::BitrotDyn) * kBitDynMax;
                 for (int i = 0; i < n; ++i)
@@ -817,8 +848,8 @@ void Engine::process (const float* in, float* out, int numSamples)
                     const float q = sy[i];
                     if (learn)
                     {
-                        d.bitPowIn += (refPow (i) - d.bitPowIn) * d.bitAvg;
-                        d.bitPowSy += (q * q - d.bitPowSy) * d.bitAvg;
+                        d.bitPowIn += (refPow (i) - d.bitPowIn) * powRate;
+                        d.bitPowSy += (q * q - d.bitPowSy) * powRate;
                         d.bitPeakIn = std::max (d.bitPowIn, d.bitPeakIn * d.bitPeakFall);
                         // the synth holds full level through a note while the bass dies away, so
                         // only learn near how hard you're playing, never from a fading tail
@@ -831,9 +862,10 @@ void Engine::process (const float* in, float* out, int numSamples)
                     }
                     sy[i] = q * d.bitMatch * d.bitTrim * dg;
                 }
-                if (d.bitSounding) d.bitSettle += (float) n / d.sr;
+                if (d.bitSounding) { d.bitSettle += (float) n / d.sr; d.bitWarm += (float) n / d.sr; }
                 // the pedal's sweep goes after the level match, so the match can't undo it
                 d.bitrot.sweep (sy, n);
+                if (! active) { for (int i = 0; i < n; ++i) d.bitrotOn.next(); return; }
                 for (int i = 0; i < n; ++i)
                 {
                     const float g = d.bitrotOn.next();
@@ -919,7 +951,23 @@ void Engine::process (const float* in, float* out, int numSamples)
                 if (fg > 1.0e-4f) h = h + (d.filter.process (h) - h) * fg;
                 // the pedal wah on the full sound, so the bottom end stays solid under it
                 const float wg = d.wahOn.next();
-                if (wg > 1.0e-4f) h = h + (d.wah.process (h) - h) * wg;
+                if (wg > 1.0e-4f)
+                {
+                    const float lows = lowA * llNow * lm[i];
+                    const float pre = d.earPreShelf.process (d.earPreHp.process (h + lows));
+                    h = h + (d.wah.process (h) * d.wahTrim - h) * wg;
+                    const float post = d.earPostShelf.process (d.earPostHp.process (h + lows));
+                    if (wg > 0.99f)
+                    {
+                        d.wahPre += (pre * pre - d.wahPre) * d.wahAvg;
+                        d.wahPost += (post * post - d.wahPost) * d.wahAvg;
+                        if (d.wahPre > 1.0e-7f && d.wahPost > 1.0e-10f)
+                        {
+                            const float want = clampf (d.wahTrim * std::sqrt (d.wahPre / d.wahPost), 0.25f, 4.0f);
+                            d.wahTrim += (want - d.wahTrim) * d.wahGlide;
+                        }
+                    }
+                }
                 const float dg = d.dimOn.next();
                 if (! dimLow && dg > 1.0e-4f) h = h + (d.dim.process (h) - h) * dg;
                 // the volume pedal sits before the ambient section, so tails ring as you pull back
@@ -950,14 +998,44 @@ void Engine::process (const float* in, float* out, int numSamples)
                 {
                     // the envelope filter on the whole bass, so it sweeps the note you play
                     const float wg = d.filtOn.next();
-                    if (wg > 1.0e-4f) core = core + (d.filter.process (core) - core) * wg;
+                    if (wg > 1.0e-4f)
+                    {
+                        // kept at the level you were playing at, as ears weigh it (0.7.10)
+                        const float pre = d.flPreShelf.process (d.flPreHp.process (core));
+                        core = core + (d.filter.process (core) * d.flTrim - core) * wg;
+                        const float post = d.flPostShelf.process (d.flPostHp.process (core));
+                        if (wg > 0.99f)
+                        {
+                            d.flPre += (pre * pre - d.flPre) * d.wahAvg;
+                            d.flPost += (post * post - d.flPost) * d.wahAvg;
+                            if (d.flPre > 1.0e-7f && d.flPost > 1.0e-10f)
+                                d.flTrim += (clampf (d.flTrim * std::sqrt (d.flPre / d.flPost), 0.25f, 4.0f) - d.flTrim) * d.wahGlide;
+                        }
+                    }
                 }
+                const float without = core + dr * wl + dl + rv;   // how it would sound with no Speckle
                 // Speckle's Mix works as on the plugin: past halfway it takes the dry down
                 core *= d.grains.dryGain();
                 // Speckle joins after Iron, as Kaleidoscope's pedal does, so the transformer
                 // never colours it
                 float o = core + dr * wl + dl + rv;
                 o = d.iron.process (o) + gr;
+                {
+                    // level kept with Speckle on, as ears weigh it: only ever down, and back to
+                    // where it was over a second once it's off
+                    const bool spkOn = Vb (v, P::GrOn);
+                    const float pre = d.spkPreShelf.process (d.spkPreHp.process (without));
+                    const float post = d.spkPostShelf.process (d.spkPostHp.process (o));
+                    float want = 1.0f;
+                    if (spkOn)
+                    {
+                        d.spkPre += (pre * pre - d.spkPre) * d.wahAvg;
+                        d.spkPost += (post * post - d.spkPost) * d.wahAvg;
+                        want = d.spkPre > 1.0e-7f && d.spkPost > 1.0e-10f ? clampf (std::sqrt (d.spkPre / d.spkPost), 0.5f, 1.0f) : d.spkTrim;
+                    }
+                    d.spkTrim += (want - d.spkTrim) * d.wahGlide;
+                    o *= d.spkTrim;
+                }
                 o *= d.outLevel.next();
                 if (pa) o = d.paLp.process (d.paHp.process (o));
                 o *= d.tunerGate.next();
@@ -971,10 +1049,19 @@ void Engine::process (const float* in, float* out, int numSamples)
             // Off: learn how the preamp changes the level. On: set the make-up so the sound
             // after the preamp sits Level's step over what it would be with Bitrot off.
             {
-                const float a = 1.0f - std::exp (-(float) n / (0.3f * d.sr));
-                // the make-up holds steady once Bitrot has settled, like the match before it
-                const float aMake = d.bitSettle < kBitSettleSec ? a : 1.0f - std::exp (-(float) n / (kBitHoldSec * 1.5f * d.sr));
+                // just switched on and playing: learn in tens of milliseconds, so the step lands at
+                // once instead of swelling in over the first second (0.7.10)
+                const bool onNow = d.bitrotOn.current() > 0.5f && d.bitSounding;
+                const bool warm = onNow && d.bitOnSec < kBitWarmSec;
+                const float a = 1.0f - std::exp (-(float) n / ((warm ? kBitWarmTau : 0.3f) * d.sr));
+                // the make-up holds steady once it has settled, like the match before it, and keeps
+                // what it learnt for the next time Bitrot goes on
+                const float aMake = d.bitOnSec < kBitSettleSec ? a : 1.0f - std::exp (-(float) n / (kBitHoldSec * 1.5f * d.sr));
                 const float ref = (float) (d.bitRefAcc / n), out = (float) (d.bitOutAcc / n);
+                // the level heard with Bitrot off says nothing about the level with it on: each
+                // switch-on measures from its first block that sounds
+                if (onNow && d.bitMakeFresh && ref > 1.0e-6f) { d.bitRefS = ref; d.bitOutS = out; d.bitMakeFresh = false; }
+                if (onNow) d.bitOnSec += (float) n / d.sr;
                 const bool sounding = ref > 1.0e-6f;   // only while a note sounds
                 // with Bitrot on, only while its gate is open, so a ringing tail with the synth
                 // shut can't skew what the make-up aims at

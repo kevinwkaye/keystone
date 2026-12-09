@@ -791,6 +791,117 @@ static void testBitrotLevel()
     CHECK (loud > quiet + 6.0 && quiet < off - 1.0, "Level is a gain stage: 20%% %+.1f dB, 80%% %+.1f dB", quiet - off, loud - off);
 }
 
+// The level pass (0.7.10): modulation, time and space effects keep the level you were playing
+// at; the drive, Bitrot and the preamp are gain stages, set by their Level; Gloss and the drone
+// sit in the background. Loudness as ears weigh it (the K-weighting of ITU-R BS.1770).
+static double earDb (const std::vector<float>& y, double a, double b)
+{
+    struct Bq { double b0, b1, b2, a1, a2, z1 = 0, z2 = 0; double p (double x) { const double o = b0 * x + z1; z1 = b1 * x - a1 * o + z2; z2 = b2 * x - a2 * o; return o; } };
+    Bq shelf { 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585 };
+    Bq hp { 1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621 };
+    double sum = 0; size_t n = 0;
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        const double v = hp.p (shelf.p (y[i]));
+        if (i >= (size_t) (a * kSr) && i < (size_t) (b * kSr)) { sum += v * v; ++n; }
+    }
+    return 10 * std::log10 (sum / std::max<size_t> (1, n) + 1e-15);
+}
+
+static void testLevelPass()
+{
+    std::printf ("Level pass\n");
+    // a bass part across the neck, notes of different lengths and strengths
+    std::vector<float> in;
+    const double notes[8] = { 41.2, 55, 61.7, 73.4, 82.4, 98, 110, 146.8 }, lens[3] = { 0.5, 0.25, 1.0 };
+    for (int k = 0; in.size() < (size_t) (12 * kSr); ++k)
+    {
+        auto p = pluck (notes[(k * 5) % 8], lens[k % 3], 0.3 * (0.8 + 0.2 * ((k * 7) % 3) / 2.0), 0.8);
+        in.insert (in.end(), p.begin(), p.end());
+    }
+    in.resize ((size_t) (12 * kSr));
+    auto run = [&] (const std::function<void (Engine&)>& set, bool drone, bool driveOn)
+    {
+        Engine e; e.prepare (kSr, 96);
+        if (! driveOn) { e.setParam (P::DriveOn, 0); e.setParam (P::PreOn, 0); }
+        set (e);
+        std::vector<float> y (in.size());
+        for (size_t i = 0; i + 96 <= in.size(); i += 96)
+        {
+            if (drone && i == (size_t) (2.0 * kSr / 96) * 96) e.action (Action::DroneCapture);
+            e.process (in.data() + i, y.data() + i, 96);
+            if ((i / 96) % 10 == 0) e.idle();
+        }
+        return y;
+    };
+    for (bool driveOn : { true, false })
+    {
+        const char* how = driveOn ? "through the drive" : "clean";
+        const auto base = run ([] (Engine&) {}, false, driveOn);
+        const double b = earDb (base, 3, 11);
+        struct Fx { const char* name; std::function<void (Engine&)> set; };
+        const Fx keep[] = {
+            { "Wah at the heel", [] (Engine& e) { e.setPedalBank (1); e.setParam (P::WahOn, 1); e.setJob (PedalJob::Wah, 0.0f); } },
+            { "Wah in the middle", [] (Engine& e) { e.setPedalBank (1); e.setParam (P::WahOn, 1); e.setJob (PedalJob::Wah, 0.5f); } },
+            { "Wah at the toe", [] (Engine& e) { e.setPedalBank (1); e.setParam (P::WahOn, 1); e.setJob (PedalJob::Wah, 1.0f); } },
+            { "Filter", [] (Engine& e) { e.setParam (P::FiltOn, 1); } },
+            { "Dimension", [] (Engine& e) { e.setParam (P::DimOn, 0); } },   // on by default: the check is off against on
+            { "Speckle", [] (Engine& e) { e.setParam (P::GrOn, 1); } },
+            { "Delay", [] (Engine& e) { e.setParam (P::DlOn, 1); } },
+            { "Reverb", [] (Engine& e) { e.setParam (P::RvOn, 1); } } };
+        for (const auto& fx : keep)
+        {
+            const double d = earDb (run (fx.set, false, driveOn), 3, 11) - b;
+            CHECK (std::fabs (d) < 1.2, "%s %s keeps your level: %+.1f dB (mark within 1.2)", fx.name, how, d);
+        }
+        // the beds: what they add on their own, against the whole sound
+        auto part = [&] (const std::function<void (Engine&)>& set, bool drone)
+        {
+            auto y = run (set, drone, driveOn);
+            for (size_t i = 0; i < y.size(); ++i) y[i] -= base[i];
+            return earDb (y, 3, 11) - b;
+        };
+        // the beds at Kevin's own levels (drone 13%, Gloss 32%), which he set by ear
+        const double gloss = part ([] (Engine& e) { e.setParam (P::GlossOn, 1); e.setParam (P::GlossLevel, 0.32f); e.setParam (P::GlossClean, 1); }, false);
+        const double drone = part ([] (Engine& e) { e.setParam (P::DroneLevel, 0.13f); }, true);
+        if (driveOn)
+        {
+            CHECK (gloss < -8.0, "Gloss at 32%% sits %.1f dB under the whole sound (mark 8 or more)", -gloss);
+            CHECK (drone < -18.0, "the drone at 13%% sits %.1f dB under the whole sound (mark 18 or more)", -drone);
+        }
+    }
+}
+
+// Bitrot lands at its level the moment it goes on (0.7.10). Kevin: "it starts quite quiet and
+// then swells in volume". Its level match only started learning when it went on, so the first
+// note came in about 5 dB under and it took a second or two to come up.
+static void testBitrotNoSwell()
+{
+    std::printf ("Bitrot lands at once\n");
+    auto in = bassLine (24.0, 0.3);
+    // the level of each two-second bar (four notes) from 10 s
+    auto bars = [&] (double onAt)
+    {
+        Engine e; e.prepare (kSr, 96);
+        e.setParam (P::BitrotOsc, 0);   // Kevin's own default
+        std::vector<float> y (in.size());
+        for (size_t i = 0; i + 96 <= in.size(); i += 96)
+        {
+            if (i == (size_t) (onAt * kSr / 96) * 96) e.setParam (P::BitrotOn, 1);
+            e.process (in.data() + i, y.data() + i, 96);
+            if ((i / 96) % 10 == 0) e.idle();
+        }
+        std::vector<double> db;
+        for (int k = 0; k < 6; ++k) db.push_back (20 * std::log10 (rms (y.data() + (size_t) ((10.0 + k * 2.0) * kSr), (size_t) (2.0 * kSr)) + 1e-12));
+        return db;
+    };
+    const auto on = bars (10.0), off = bars (99.0);
+    double later = 0;
+    for (int k = 2; k < 6; ++k) later += on[(size_t) k] / 4;
+    CHECK (std::fabs (on[0] - later) < 1.0, "the first bar after switching on: %+.1f dB against the bars after it (mark within 1, 0.7.9: -1.3, its first note 5 dB down)", on[0] - later);
+    CHECK (std::fabs (on[0] - off[0]) < 1.5, "the first bar with Bitrot on: %+.1f dB against off (mark within 1.5, 0.7.9: -2.0)", on[0] - off[0]);
+}
+
 // Bitrot holds its level: once it has settled it no longer rides each note, sags under a
 // note left ringing or dips after a softer bar, all of which made it swell and fall through
 // a riff (0.5.3, found in a rehearsal take)
@@ -917,10 +1028,14 @@ static void testGloss()
         CHECK (std::fabs (1200.0 * std::log2 (heard / 110.0)) < 10.0, "a held A: the pad plays the octave (%.2f Hz)", heard);
         Engine dry; dry.prepare (kSr, 128); neutral (dry);
         const auto ref = render (dry, in);
-        const double ratio = rms (out.data() + at (1.6), w) / std::max (1.0e-9, rms (ref.data() + at (1.6), w));
+        // the pad on its own: take away the bottom end the clean bass leaves under it
+        Engine silent; make (silent); silent.setParam (P::GlossLevel, 0);
+        auto pad = render (silent, in);
+        for (size_t i = 0; i < pad.size(); ++i) pad[i] = out[i] - pad[i];
+        const double ratio = rms (pad.data() + at (1.6), w) / std::max (1.0e-9, rms (ref.data() + at (1.6), w));
         CHECK (ratio > 0.25 && ratio < 4.0, "it lands near your playing level (%.2f times the clean bass)", ratio);
-        const double early = rms (out.data() + at (0.05), at (0.1));
-        CHECK (early < 0.3 * rms (out.data() + at (1.6), w), "it swells in rather than hitting with the pluck (%.4f)", early);
+        const double early = rms (pad.data() + at (0.05), at (0.1));
+        CHECK (early < 0.3 * rms (pad.data() + at (1.6), w), "it swells in rather than hitting with the pluck (%.4f)", early);
         const double tail = rms (out.data() + out.size() - at (0.5), at (0.5));
         CHECK (tail < 1.0e-4, "after you stop it fades to silence (%.6f)", tail);
     }
@@ -1963,12 +2078,14 @@ static void testController()
     CHECK (c.bank() == 0, "hold A does nothing while tuning");
     tap (1);
     CHECK (! c.tunerOn() && c.value (P::BitrotOn) == 0, "any tap leaves the tuner without doing its job");
-    // hold B counts from 0.3 s
+    // hold B counts from 0.3 s, but in Stomp waits out E's 0.4 s window first (0.7.10)
     {
         const int before = c.currentSong();
         const float gl = c.value (P::GlossOn);
-        c.footswitchPress (1, t); t += 0.32; c.tick (t); c.footswitchRelease (1, t); t += 0.5;
-        CHECK (c.currentSong() == before && c.value (P::GlossOn) != gl, "hold B counts from 0.3 s");
+        c.footswitchPress (1, t); t += 0.32; c.tick (t);
+        CHECK (c.value (P::GlossOn) == gl, "hold B at 0.32 s: still waiting for A");
+        t += 0.1; c.tick (t); c.footswitchRelease (1, t); t += 0.5;
+        CHECK (c.currentSong() == before && c.value (P::GlossOn) != gl, "hold B counts from 0.4 s in Stomp");
         c.setValue (P::GlossOn, gl);
         // A and B pressed together in Stomp mode (0.6.1): tap tempo. Neither tap fires, then
         // each press of B is a tap, and two seconds after the last one B is B again
@@ -1996,6 +2113,16 @@ static void testController()
         std::this_thread::sleep_for (std::chrono::milliseconds (2100));
         c.tick (t);
         CHECK (! c.tapping(), "no taps: it lets go again");
+        // Kevin's report (9 Dec, 0.7.9): B down, A 316 ms later, A up 168 ms after that, B up 48 ms
+        // later. Lost with a 200 ms window, and B's 0.3 s hold started before A landed (0.7.10)
+        {
+            c.footswitchPress (1, t); c.tick (t + 0.1); c.tick (t + 0.2); c.tick (t + 0.31);
+            c.footswitchPress (0, t + 0.316); c.footswitchRelease (0, t + 0.484); c.footswitchRelease (1, t + 0.532); t += 0.8;
+            CHECK (c.tapping() && c.lastToast() == "TAP TEMPO" && c.value (P::DriveVoice) == dv2 && c.value (P::BitrotOn) == br2, "B then A 316 ms apart: tap tempo, nothing else");
+            std::this_thread::sleep_for (std::chrono::milliseconds (2100));
+            c.tick (t);
+            CHECK (! c.tapping(), "and it lets go again");
+        }
         // A let go before B lands: two presses, not a combo
         c.footswitchPress (0, t); c.footswitchRelease (0, t + 0.05); c.footswitchPress (1, t + 0.1); c.footswitchRelease (1, t + 0.15); t += 0.5;
         CHECK (! c.tapping() && c.value (P::BitrotOn) != br2, "A tapped then B: B is Bitrot, no tap tempo");
@@ -2668,6 +2795,43 @@ static void testMigrate0619()
     CHECK (std::fabs (c.value (P::EdgeGain) - 2.5f) < 0.01f && std::lround (c.value (P::EdgeMode)) == 2 && std::fabs (c.value (P::BitrotSub) - 0.8f) < 0.01f
            && std::lround (c.value (P::BitrotFloorHz)) == 0, "a song you'd changed keeps its own");
     CHECK (std::fabs (c.myDefault ((int) P::BitrotSub) - 0.35f) < 0.01f && c.myDefault ((int) P::BitrotOsc) < 0.01f, "your own Bitrot default moves its sub too and keeps the oscillator off");
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+}
+
+// 0.7.10: songs still on Keystone's own default follow the default you saved, once. Kevin's
+// drone (13%) and Gloss (32%) never reached his songs, which all stayed at 40% and 70%
+static void testMigrate0710()
+{
+    std::printf ("0.7.10 songs follow your saved defaults\n");
+    const auto dir = std::filesystem::temp_directory_path() / "keystone_mig0710";
+    { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
+    std::filesystem::create_directories (dir);
+    std::ofstream (dir / "setlist.json") << R"({"version":11,"current":0,"songs":[
+        {"name":"Maps","values":{"drone.level":0.4,"gloss.level":0.7,"gloss.clean":0.5}},
+        {"name":"Mine","values":{"drone.level":0.25,"gloss.level":0.7}}]})";
+    std::ofstream (dir / "settings.json") << R"({"defaultsVersion":11,"myDefaults":{"drone.level":0.13,"gloss.level":0.32,"gloss.clean":0.5}})";
+    {
+        Engine e; e.prepare (kSr, 128);
+        Controller c (e, dir.string(), (dir / "caps").string());
+        c.load();
+        c.selectSong (0);
+        CHECK (std::fabs (c.value (P::DroneLevel) - 0.13f) < 0.01f && std::fabs (c.value (P::GlossLevel) - 0.32f) < 0.01f, "a song on Keystone's default takes yours: drone %.0f%%, Gloss %.0f%%", c.value (P::DroneLevel) * 100, c.value (P::GlossLevel) * 100);
+        c.selectSong (1);
+        CHECK (std::fabs (c.value (P::DroneLevel) - 0.25f) < 0.01f && std::fabs (c.value (P::GlossLevel) - 0.32f) < 0.01f, "a setting you'd set for a song stays, the rest follow");
+    }
+    {
+        // once only: the setlist is saved as version 12, so a song set back to 40% stays there
+        std::ifstream in (dir / "setlist.json");
+        const std::string saved ((std::istreambuf_iterator<char> (in)), std::istreambuf_iterator<char>());
+        const auto v = saved.find ("\"version\"");
+        CHECK (v != std::string::npos && saved.find ("12", v) < v + 14, "the moved setlist is saved, as version 12");
+        std::ofstream (dir / "setlist.json") << R"({"version":12,"current":0,"songs":[{"name":"Maps","values":{"drone.level":0.4}}]})";
+        Engine e; e.prepare (kSr, 128);
+        Controller c (e, dir.string(), (dir / "caps").string());
+        c.load();
+        c.selectSong (0);
+        CHECK (std::fabs (c.value (P::DroneLevel) - 0.4f) < 0.01f, "once only: a song you set back to 40%% stays at 40%%");
+    }
     { std::error_code wipeEc; std::filesystem::remove_all (dir, wipeEc); }
 }
 
@@ -3701,6 +3865,8 @@ int main (int argc, char** argv)
         testServiceButton();
         testPowerKey();
         testBitrotLevel();
+    testBitrotNoSwell();
+    testLevelPass();
         testBitrotSteady();
     testOffMeansOff();
     testValvePreamp();
@@ -3734,6 +3900,7 @@ int main (int argc, char** argv)
         testBackup();
         testMyDefaults();
     testMigrate0619();
+    testMigrate0710();
         testRunaway();
         testBrake();
         testCapture (capture);
