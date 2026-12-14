@@ -591,6 +591,23 @@ public:
             else if (m.isNoteOn()) rack->pushMidi (MidiMessage::noteOn (fwdCh, cc - 128, (uint8) val));
             else rack->pushMidi (MidiMessage::noteOff (fwdCh, cc - 128));
             if (cc == pedals.expCC && cc < 128) lastExpRaw.store (val);   // calibration still sees it
+            // Keystone listens to A to D too, so holding E (A and B) for a second leaves a loaded
+            // pedal even when the footswitch sends the two switches on their own, as the Chocolate
+            // does out of the box (0.7.11). The controller ignores everything else while a pedal
+            // has the switches
+            for (int sw = 0; sw < 4; ++sw)
+            {
+                if (cc != pedals.fsCC[(size_t) sw]) continue;
+                const double now = Time::getMillisecondCounterHiRes() * 0.001;
+                const bool latch = ((pedals.fsToggle >> sw) & 1) || oneShot, down = latch || val >= 64;
+                MessageManager::callAsync ([this, sw, down, latch, now]
+                {
+                    if (down) controller->footswitchPress (sw, now);
+                    if (! down || latch) controller->footswitchRelease (sw, now);
+                    flush();
+                });
+                break;
+            }
             // the first footswitch and pedal message each pedal gets goes in the log (0.6.21), so a
             // report shows what the pedal is being sent
             const bool isExp = cc == pedals.expCC && cc < 128;

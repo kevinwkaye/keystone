@@ -621,10 +621,20 @@ void Engine::process (const float* in, float* out, int numSamples)
             // the level match holds still while the watch is working Bitrot, so a gesture
             // isn't followed by the level swelling back
             d.bitHold = bitOwnsPedal && watchMoving.load();
+            // Rev bends the oscillator, so with the oscillator turned off (Kevin's saved default
+            // since 0.7.10) it had nothing to bend and the pedal did nothing. The oscillator now
+            // rises with the rev: the heel is the song's sound, the toe has it at the loudest
+            // voice's level (0.7.11)
+            auto revOsc = [&] (float r)
+            {
+                const float o = V (v, P::BitrotOsc);
+                const float top = std::max ({ V (v, P::BitrotSquare), V (v, P::BitrotSub), 0.3f });
+                if (o < top) set (P::BitrotOsc, o + (top - o) * std::sqrt (clampf (r, 0.0f, 1.0f)));
+            };
             if (wb)
             {
                 const float b0 = V (v, P::BitrotBend);
-                if (bitPedal == 3) set (P::BitrotBend, b0 + (1.0f - b0) * d.wRev);
+                if (bitPedal == 3) { set (P::BitrotBend, b0 + (1.0f - b0) * d.wRev); revOsc (d.wRev); }
                 d.bitrot.setSweep (d.wCut < 0.995f, 150.0f * std::pow (40.0f, d.wCut), V (v, P::BitrotPeak));
             }
             if (bpOn && rev && ! wb)
@@ -632,6 +642,7 @@ void Engine::process (const float* in, float* out, int numSamples)
                 // heel: the song's own Bend; toe: three octaves up
                 const float b0 = V (v, P::BitrotBend);
                 set (P::BitrotBend, b0 + (1.0f - b0) * bp);
+                revOsc (bp);
             }
             if (bpOn && bitPedal == 4) set (P::BitrotCorrupt, bp);   // heel tight, toe wild
             if (bpOn && bitPedal == 5)

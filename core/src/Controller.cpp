@@ -1503,6 +1503,9 @@ void Controller::onFootswitch (int sw, int ev)
         // Kaleidoscope, picking a pedal (once one is loaded the host hands it the footswitches):
         // tap A back, B on, D load the one showing; hold C the tuner; hold A and B to leave
         if (ev == E::ComboHoldAB) { if (! tuning) setKonsole (true); return; }   // on round to Konsole (0.7.0)
+        // a pedal loaded: the switches are its own, Keystone only listens for hold E to leave
+        // (0.7.11: a footswitch sending A and B on their own had no way out without the phone)
+        if (! s->kalId.empty()) return;
         if (ev == E::HoldStart && sw == 2) { engine.action (Action::TunerToggle); queueState(); return; }
         if (ev != E::Tap) return;
         if (tuning) { engine.action (Action::TunerOff); queueState(); return; }

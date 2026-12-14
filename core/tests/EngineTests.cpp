@@ -1801,6 +1801,32 @@ static void testBitrotPedal()
         const double open = bandDb (render (toe, in), 2500, from) - bandDb (render (heel, in), 2500, from);
         CHECK (open > 20, "Rev and sweep: the toe is higher and open (+%.1f dB at 2.5 kHz)", open);
     }
+    // Rev with the oscillator turned off (Kevin's saved default): the pedal still revs (0.7.11)
+    {
+        // share of the sound above about 600 Hz, in dB
+        auto upper = [&] (const std::vector<float>& y)
+        {
+            const double a = std::exp (-2 * M_PI * 600.0 / kSr);
+            double l1 = 0, l2 = 0, all = 1e-20, hi = 1e-20;
+            for (size_t i = from; i < y.size(); ++i)
+            {
+                l1 += (1 - a) * (y[i] - l1); l2 += (1 - a) * (l1 - l2);
+                const double h = y[i] - l2;
+                all += (double) y[i] * y[i]; hi += h * h;
+            }
+            return 10 * std::log10 (hi / all);
+        };
+        auto run = [&] (float osc, float pos, bool revOn)
+        {
+            Engine e; setup (e, revOn ? 1 : 0); e.setParam (P::BitrotOsc, osc); e.setParam (P::BitrotClean, 0);
+            if (revOn) e.setPedal (pos);
+            return upper (render (e, in));
+        };
+        const double heel = run (0, 0, true), toe = run (0, 1, true), saved = run (0, 0, false);
+        // (on 0.7.10 this was +0.0: nothing to bend; with the oscillator at 50% Rev gives +3.4)
+        CHECK (toe - heel > 3, "Rev, oscillator off: the toe still revs the synth up (+%.1f dB above 600 Hz)", toe - heel);
+        CHECK (std::fabs (heel - saved) < 1.0, "Rev, oscillator off: the heel is the song's own sound (%+.2f dB)", heel - saved);
+    }
     // Corrupt and Morph change the sound from heel to toe
     for (int cfg : { 4, 5 })
     {
@@ -2351,6 +2377,22 @@ static void testKaleidoscope()
     CHECK (c.lastToast() == "MURMUR", "and wraps round to the first");
     tap (3);
     CHECK (c.kalLoaded() == "murmur" && ! loads.empty() && loads.back() == "murmur", "D loads the one showing");
+    {
+        // 0.7.11: with a pedal loaded the switches are the pedal's; Keystone only listens for
+        // hold E, so a footswitch sending A and B on their own (the Chocolate) can still leave
+        const size_t before = loads.size();
+        tap (3); tap (0);
+        CHECK (loads.size() == before && c.kalLoaded() == "murmur", "a pedal loaded: taps are left to the pedal (no reload, no stepping)");
+        c.footswitchPress (0, t); c.footswitchPress (1, t + 0.15);
+        for (int i = 0; i < 30; ++i) { t += 0.05; c.tick (t); }
+        c.footswitchRelease (0, t); c.footswitchRelease (1, t); t += 0.5; c.tick (t);
+        CHECK (! c.kaleidoscope() && c.kalLoaded().empty(), "hold E (A then B, 150 ms apart) leaves a loaded pedal from the floor");
+        c.footswitchPress (0, t); c.footswitchPress (1, t + 0.1);
+        for (int i = 0; i < 30; ++i) { t += 0.05; c.tick (t); }
+        c.footswitchRelease (0, t); c.footswitchRelease (1, t); t += 0.5; c.tick (t);
+        CHECK (c.rig() == 0 && ! c.kaleidoscope(), "and hold E again comes back round to Keystone");
+        c.setKaleidoscope (true); tap (3);
+    }
     c.setKaleidoscope (false);
     CHECK (! c.kaleidoscope() && c.kalLoaded().empty() && loads.back().empty() && ! modeOn, "leaving puts the pedal away");
     auto back = render (e, in);
