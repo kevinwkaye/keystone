@@ -122,7 +122,7 @@ var KON = (function () {
   var twoLanes = false;
   function straight(pre, post) {
     var all = pre.concat(post), last = all.length ? all[all.length - 1] : null;
-    return '<div class="k-gridwrap" id="kGridWrap"><div class="k-grid one" style="grid-template-columns:repeat(' + all.length + ',' + COL + ') 64px">' +
+    return '<div class="k-gridwrap" id="kGridWrap"><div class="k-grid one" style="grid-template-columns:repeat(' + Math.max(1, all.length) + ',minmax(92px,1fr)) 52px;width:100%;min-width:' + (all.length * 98 + 52) + 'px">' +
       all.map(function (x) { return tile(x); }).join('') + addTile(last ? last.sec : 0, last ? last.uid : '') + '</div></div>';
   }
   function blendNow() {
@@ -293,8 +293,8 @@ var KON = (function () {
     var i = sheet.i, p = d.params[i], m = sheet.m, own = b.sceneOwn && b.sceneOwn[i], ped = works(b, i);
     var hints = ['It stays where you set it.', 'Goes from one value to the other in time with the song.', 'Sways between the two in time with the song.', 'Follows how hard you pick.'];
     var seg = function (names, key, cur) { return '<div class="seg k-seg" style="grid-template-columns:repeat(' + names.length + ',minmax(0,1fr))">' + names.map(function (s, n) { return '<button type="button" class="' + (cur === n ? 'on' : '') + '" data-' + key + '="' + n + '">' + s + '</button>'; }).join('') + '</div>'; };
-    var h = '<div class="k-panel move"><div class="k-siderow"><b>How ' + esc(p.label) + ' moves</b><button type="button" class="k-mini on" data-kact="motionDone">Done</button></div>' +
-      seg(['Still', 'Ramp', 'Wave', 'Your playing'], 'kmk', m.k) + '<span class="small">' + hints[m.k] + '</span>';
+    var h = '<div class="k-panel move"><div class="k-siderow"><b>How ' + esc(p.label) + ' moves</b><span class="small k-mvhint">' + hints[m.k] + '</span><button type="button" class="k-mini on" data-kact="motionDone">Done</button></div>' +
+      seg(['Still', 'Ramp', 'Wave', 'Your playing'], 'kmk', m.k);
     if (m.k > 0) {
       var ends = m.k === 3 ? ['Soft', 'Hard'] : m.k === 2 ? ['Low', 'High'] : ['From', 'To'];
       h += ['a', 'b'].map(function (e, n) { return '<div class="k-edrow nowrap"><span class="k-endl">' + ends[n] + ' <b id="kEnd' + e + '">' + esc(fmt(p, m[e])) + '</b></span><input type="range" min="0" max="1000" value="' + Math.round(toPos(p, m[e]) * 1000) + '" data-kmr="' + e + '" aria-label="' + ends[n] + '"></div>'; }).join('');

@@ -28,7 +28,18 @@ console.log("grid shows preset:", /WALL OF LIGHT/i.test(h), "| blocks:", (h.matc
 ctx.innerHeight=844; ctx.innerWidth=400; KS.refresh();
 console.log("upright:", /Please rotate/i.test(vm.runInContext('document.getElementById("app").innerHTML',ctx)));
 
-const ok = results.kal && !results.kal.konOn && results.kal.body.includes("kal")
+// the block editor (0.7.13): every control a block has is a dial on its page, for every block in the preset
+ctx.innerHeight=400; ctx.innerWidth=844; KS.refresh();
+const kon=lines.filter(l=>l.includes('"konState"')).map(l=>JSON.parse(l)).pop(), cat=lines.filter(l=>l.includes('"konCatalogue"')).map(l=>JSON.parse(l)).pop();
+let dials=true;
+for (const b of kon.blocks){
+  vm.runInContext("KON",ctx).click({dataset:{kblock:b.uid},getAttribute(){return null}}); KS.refresh();
+  const page=app.innerHTML, want=cat.blocks.find(d=>d.type===b.type).params.length, got=(page.match(/data-kknob=/g)||[]).length, strip=(page.match(/class="k-ch[ "]/g)||[]).length;
+  if (got!==want || strip!==kon.blocks.length){ dials=false; console.log(`FAIL ${b.type}: ${got} dials for ${want} controls, ${strip} blocks along the top`); }
+}
+console.log("every control is a dial:", dials);
+
+const ok = dials && results.kal && !results.kal.konOn && results.kal.body.includes("kal")
   && results.kon && results.kon.konOn && results.kon.body.includes("konsole") && results.kon.orient === "sensor"
   && results.kon.sent.some(l => l.includes('"op":"state"')) && /WALL OF LIGHT/i.test(h);
 console.log(ok ? "OK: the phone follows Keystone from Kaleidoscope into Konsole" : "FAIL: the phone didn't follow Keystone into Konsole");
