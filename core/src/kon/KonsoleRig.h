@@ -32,6 +32,7 @@ public:
     void load();                 // konsole.json (factory presets on the first run)
     void activate (bool on);     // Konsole up or down: captures load while it's up
     bool active() const { return up; }
+    void capturesChanged();      // a .nam arrived: a preset waiting for it picks it up
 
     // ---- footswitches (Konsole's map) ----
     void tapSwitch (int sw);     // scenes mode: scene A to D; stomp mode: block A to D
@@ -131,5 +132,6 @@ private:
     void learnCosts();
     static nlohmann::json factory();
     std::vector<std::string> captureFiles() const;
+    std::string captureFor (const nlohmann::json& block) const;
 };
 } // namespace ks::kon

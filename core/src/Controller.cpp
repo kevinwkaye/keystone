@@ -2470,6 +2470,11 @@ std::string Controller::fileMessage (const std::string& line)
         const auto kind = f.kind;
         queueToast (kind == "capture" ? "CAPTURE RECEIVED" : kind == "space" ? "SPACE RECEIVED" : "VIDEO RECEIVED");
         queueState();   // the capture and space lists include it now
+        if (kind == "capture")
+        {
+            s->konRig->capturesChanged();   // a Konsole preset waiting for this amp picks it up now
+            if (s->kon) queue (s->konRig->stateJson());
+        }
         f = {};
         return answer (true);
     }

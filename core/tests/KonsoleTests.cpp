@@ -771,8 +771,95 @@ static void leaveKonsole()
     fs::remove_all (dir);
 }
 
+// The presets voiced for TONE3000 captures (0.7.12): they join an existing list once, play a
+// stand-in until the capture arrives, pick it up by name when it does, and stay level
+static void capturePresets (const char* capture)
+{
+    std::printf ("\nPresets waiting for their amps\n");
+    using nlohmann::json;
+    const fs::path dir = fs::temp_directory_path() / "konsole_caps";
+    const char* names[] = { "Sunday Forecast", "Deluxe Daydream", "Chime and Climb", "Orange Avalanche", "Sunn Slab" };
+    const bool have = capture && fs::exists (capture);
+    for (int loaded = 0; loaded < (have ? 2 : 1); ++loaded)
+    {
+        fs::remove_all (dir); fs::create_directories (dir / "caps");
+        // a list from before 0.7.12, with a preset of Kevin's own
+        {
+            Konsole k; k.prepare (kSr, kBlock);
+            ks::kon::KonsoleRig r (k, dir.string(), (dir / "caps").string());
+            r.load(); r.message (json { { "op", "save" } });
+            json d; { std::ifstream f (dir / "konsole.json"); d = json::parse (f); }
+            json keep = json::array ({ d["presets"][0] });
+            keep[0]["name"] = "Mine";
+            d["presets"] = keep; d["factory"] = 2; d["current"] = 0;
+            std::ofstream f (dir / "konsole.json"); f << d.dump();
+        }
+        Konsole k; k.prepare (kSr, kBlock);
+        ks::kon::KonsoleRig r (k, dir.string(), (dir / "caps").string());
+        std::string said;
+        r.toast = [&] (const std::string& m) { said = m; };
+        r.load();
+        r.activate (true);
+        auto st = json::parse (r.stateJson());
+        CHECK (st["presets"][0] == "Mine" && st["name"] == "Mine", "your own list comes first and stays put");
+        if (loaded)
+        {
+            for (const char* f : { "Simp AM Clean.nam", "Simp AC Clean.nam", "Fender Deluxe Reverb (A2).nam", "AC30-6 TB Nrm 2.nam", "AC30-6 TB Nrm 4.nam", "AC30-6 TB Brl 4.nam",
+                                   "Fig A2 OR120 Nrm LG 412.nam", "Fig A2 OR120 Bass LG 810.nam", "[x4] Sunn Model T, gain 4.5 on all, with Orange 4x12 V30.nam" })
+                fs::copy_file (capture, dir / "caps" / f, fs::copy_options::overwrite_existing);
+            r.capturesChanged();
+        }
+        const auto riff = chord (3.0f, 0.3f);
+        for (const char* want : names)
+        {
+            int at = -1;
+            for (size_t i = 0; i < st["presets"].size(); ++i) if (st["presets"][i] == want) at = (int) i;
+            CHECK (at > 0, "%s joins the list", want);
+            if (at < 0) continue;
+            r.message (json { { "op", "preset" }, { "i", at } });
+            const auto s = json::parse (r.stateJson());
+            std::string caps;
+            bool right = true;
+            for (const auto& b : s["blocks"])
+                if (b["type"] == "nam")
+                {
+                    const auto status = b.value ("status", std::string());
+                    caps += (caps.empty() ? "" : ", ") + status;
+                    right = right && (loaded ? b.contains ("cap") && status.rfind ("Waiting", 0) != 0 : status.rfind ("Waiting for ", 0) == 0);
+                }
+            CHECK (right, "%s: %s", want, caps.c_str());
+            CHECK (s["limits"]["planned"].get<float>() <= s["limits"]["budget"].get<float>(), "%s fits the Pi (%.0f%% planned)", want, s["limits"]["planned"].get<float>());
+            double lo = 99, hi = -99;
+            for (int sc = 0; sc < 4; ++sc)
+            {
+                r.tapSwitch (sc);
+                runRig (k, std::vector<float> ((size_t) (16 * kSr), 0.0f));
+                const auto o = runRig (k, riff);
+                const double lv = rmsDb (o, 24000);
+                std::printf ("        %s %s: %.1f dB\n", want, s["scenes"][(size_t) sc].get<std::string>().c_str(), lv);
+                lo = std::min (lo, lv); hi = std::max (hi, lv);
+                CHECK (finite (o) && lv > -45, "%s scene %d plays", want, sc + 1);
+            }
+            CHECK (hi - lo < 9.0, "%s: its scenes sit within %.1f dB of each other", want, hi - lo);
+        }
+        if (loaded)
+        {
+            // pick another file by hand once: every preset that wants that amp follows
+            fs::copy_file (capture, dir / "caps" / "my twin.nam", fs::copy_options::overwrite_existing);
+            auto go = [&] (const char* n) { for (size_t i = 0; i < st["presets"].size(); ++i) if (st["presets"][i] == n) r.message (json { { "op", "preset" }, { "i", (int) i } }); };
+            go ("Deluxe Daydream");
+            r.message (json { { "op", "capture" }, { "uid", "amp" }, { "file", "my twin.nam" } });
+            go ("Orange Avalanche");
+            const auto s = json::parse (r.stateJson());
+            for (const auto& b : s["blocks"]) if (b["uid"] == "clean") CHECK (b.value ("cap", std::string()) == "my twin.nam", "a capture picked by hand reaches the other preset that wants it");
+        }
+    }
+    fs::remove_all (dir);
+}
+
 int main (int argc, char** argv)
 {
+    if (argc >= 2 && std::string (argv[1]) == "--captures") { capturePresets (argc > 2 ? argv[2] : nullptr); std::printf ("%d checks, %d failures\n", checks, failures); return failures ? 1 : 0; }
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
     // the lines a real Keystone sends the phone going from Kaleidoscope to Konsole, for android/tests/phone_sim.js
     if (argc >= 3 && std::string (argv[1]) == "--phone-lines")
@@ -813,6 +900,7 @@ int main (int argc, char** argv)
     grid();
     wholeRig();
     leaveKonsole();
+    capturePresets (capture);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     std::ofstream ("bench-konsole.md") << "# Konsole bench\n\nCPU is the share of one core on the build machine at 48 kHz, 128-sample blocks.\n\n" << report;
     return failures == 0 ? 0 : 1;

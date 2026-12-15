@@ -40,13 +40,48 @@ json mkScene (const std::string& name, json on = json::object(), json v = json::
     return { { "name", name }, { "on", on }, { "v", v }, { "blend", blend } };
 }
 
+// A capture a starter preset was voiced for. Sending the file is enough: any .nam whose name
+// holds every word in match is it, and picking one by hand once fills every preset that wants it
+struct Wanted { const char* id; const char* name; std::vector<const char*> match; int stand; bool cab; };
+const Wanted kSimplifier { "simplifier-clean", "Simp AM Clean", { "simp", "am", "clean" }, 0, false };
+const Wanted kDeluxe     { "deluxe-clean", "Fender Deluxe Reverb (A2)", { "deluxe", "reverb" }, 0, true };
+const Wanted kAc30Clean  { "ac30-clean", "AC30-6 TB Nrm 2", { "ac30", "nrm", "2" }, 0, true };
+const Wanted kAc30Dirt   { "ac30-dirt", "AC30-6 TB Brl 4", { "ac30", "brl", "4" }, 1, true };
+const Wanted kOr120      { "or120", "Fig A2 OR120 Nrm LG 412", { "or120", "nrm" }, 2, true };
+const Wanted kSunn       { "sunn-t", "[x4] Sunn Model T", { "sunn" }, 2, true };
+
+json cap (json b, const Wanted& w)
+{
+    json m = json::array();
+    for (const auto* s : w.match) m.push_back (s);
+    b["want"] = { { "id", w.id }, { "name", w.name }, { "match", m }, { "stand", w.stand }, { "cab", w.cab } };
+    return b;
+}
+
+// a control's index as a scene's key, by name
+std::string at (const std::string& type, const std::string& id) { return std::to_string (paramIndex (*findDef (type), id)); }
+
+// "AC30-6 TB Nrm 2.nam" -> ac30, 6, tb, nrm, 2
+std::set<std::string> words (const std::string& s)
+{
+    std::set<std::string> w;
+    std::string t;
+    for (const char ch : s + " ")
+    {
+        if (std::isalnum ((unsigned char) ch)) { t += (char) std::tolower ((unsigned char) ch); continue; }
+        if (! t.empty()) w.insert (t);
+        t.clear();
+    }
+    return w;
+}
+
 std::string upper (std::string s) { for (auto& c : s) c = (char) std::toupper ((unsigned char) c); return s; }
 } // namespace
 
 // ---------------------------------------------------------------------------------------
 // the presets Konsole starts with: both of Kevin's worlds
 // ---------------------------------------------------------------------------------------
-constexpr int kFactoryVersion = 2;   // 2 (0.7.2): Glass Beams, Dotted Eighths, Sludge, Khruangbin
+constexpr int kFactoryVersion = 3;   // 2 (0.7.2): Glass Beams, Dotted Eighths, Sludge, Khruangbin. 3 (0.7.12): the capture presets
 
 json KonsoleRig::factory()
 {
@@ -243,6 +278,128 @@ json KonsoleRig::factory()
         p["stomp"] = { "octf", "chorus", "tape", "spring" };
         presets.push_back (p);
     }
+    // ---- 0.7.12: built round real amps from TONE3000. Each NAM block names the capture it was
+    // voiced for; send that file from the phone and the preset finds it. Until then the Simple
+    // amp stands in. Captures can't ship with Keystone (their licence), so the presets ask.
+    //
+    // Sunday Forecast: BALTHVS. Balthazar's own list: an SP comp, a Spark boost, a phaser, a
+    // digital delay, an El Capistan and a Hall of Fame into a DSM & Humboldt Simplifier
+    {
+        json p;
+        p["name"] = "Sunday Forecast"; p["bpm"] = 126; p["mode"] = 0; p["glide"] = 1; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "tape" }, { "i", 1 }, { "lo", 0.15 }, { "hi", 0.85 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.45f }, { "gain", 1 } }),
+            blk ("boost", "boost", Pre, { { "gain", 5 } }, false),
+            cap (blk ("amp", "nam", Pre, { { "bass", -1 }, { "treble", 1 } }), kSimplifier),
+            blk ("cab", "cab", Pre, { { "size", 1 }, { "bright", 0.5f }, { "room", 0.15f } }),
+            blk ("phaser", "phaser", Post, { { "rate", 0.3f }, { "depth", 0.6f }, { "reso", 0.25f }, { "stages", 0 }, { "mix", 0.4f } }, false),
+            blk ("tape", "tape", Post, { { "time", 357 }, { "feedback", 0.28f }, { "mix", 0.24f }, { "wow", 0.3f } }),
+            blk ("plate", "plate", Post, { { "mix", 0.28f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Groove"),
+            mkScene ("Phase", { { "phaser", true } }),
+            mkScene ("Float", { { "phaser", true } }, { { "tape", { { "1", 0.55 }, { "2", 0.36 } } }, { "plate", { { at ("plate", "mix"), 0.42 } } } }),
+            mkScene ("Lead", { { "boost", true } }, { { "tape", { { "2", 0.32 } } } }) });
+        p["stomp"] = { "boost", "phaser", "tape", "plate" };
+        presets.push_back (p);
+    }
+    // Deluxe Daydream: Khruangbin and Yuuf. A blackface combo, a slow tremolo, a slapback
+    {
+        json p;
+        p["name"] = "Deluxe Daydream"; p["bpm"] = 96; p["mode"] = 0; p["glide"] = 2; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.5; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "block" }, { "uid", "tape" }, { "i", 1 }, { "lo", 0.1 }, { "hi", 0.85 } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.4f }, { "gain", 1 } }),
+            blk ("face", "face", Pre, { { "fuzz", 0.55f }, { "volume", 4.0f } }, false),
+            cap (blk ("amp", "nam", Pre), kDeluxe),
+            blk ("trem", "trem", Post, { { "depth", 0.4f }, { "sync", 4 } }, false),
+            blk ("vibe", "vibe", Post, { { "speed", 1.4f }, { "intensity", 0.65f }, { "volume", 1.5f } }, false),
+            blk ("tape", "tape", Post, { { "time", 130 }, { "feedback", 0.15f }, { "mix", 0.25f }, { "wow", 0.3f } }),
+            blk ("spring", "spring", Post, { { "dwell", 0.6f }, { "mix", 0.32f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Groove"),
+            mkScene ("Sway", { { "vibe", true } }),
+            mkScene ("Dub", { { "trem", true } }, { { "tape", { { "0", 420.0 }, { "1", 0.62 }, { "2", 0.38 } } } }),
+            mkScene ("Lead", { { "face", true } }) });
+        p["stomp"] = { "face", "trem", "vibe", "tape" };
+        presets.push_back (p);
+    }
+    // Chime and Climb: Explosions in the Sky, Mogwai, Overhead the Albatross. One AC30 twice:
+    // clean on Lane B, cranked on Lane A, and the pedal climbs from one to the other
+    {
+        json p;
+        p["name"] = "Chime and Climb"; p["bpm"] = 120; p["mode"] = 0; p["glide"] = 8; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.05; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "blend" } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.3f } }),
+            blk ("rat", "rat", LaneA, { { "dist", 0.3f }, { "filter", 0.35f } }),
+            cap (blk ("dirt", "nam", LaneA), kAc30Dirt),
+            cap (blk ("clean", "nam", LaneB), kAc30Clean),
+            blk ("trem", "trem", Post, { { "sync", 4 }, { "depth", 0.7f }, { "shape", 2 }, { "mode", 2 } }, false),
+            blk ("dig", "digital", Post, { { "sync", 3 }, { "feedback", 0.42f }, { "mix", 0.36f }, { "duck", 0.3f } }),
+            blk ("hall", "hall", Post, { { "decay", 6 }, { "size", 0.9f }, { "pre", 40 }, { "mix", 0.3f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Chime", json::object(), json::object(), 0.05),
+            mkScene ("Pulse", { { "trem", true } }, json::object(), 0.1),
+            mkScene ("Climb", json::object(), { { "hall", { { "3", 0.38 } } } }, 0.5),
+            mkScene ("Crest", json::object(), { { "dig", { { "1", 0.58 } } }, { "hall", { { "0", 9.0 }, { "3", 0.45 } } } }, 0.9) });
+        p["stomp"] = { "rat", "trem", "dig", "hall" };
+        presets.push_back (p);
+    }
+    // Orange Avalanche: Cult of Luna, Isis, Lost in Kyiv. An OR120 and 4x12 for the wall, the
+    // Deluxe for the quiet before it
+    {
+        json p;
+        p["name"] = "Orange Avalanche"; p["bpm"] = 84; p["mode"] = 0; p["glide"] = 4; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.1; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "blend" } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -62 } }),
+            blk ("muff", "muff", LaneA, { { "sustain", 0.6f }, { "tone", 0.45f }, { "mids", 1 }, { "tight", 1 } }),
+            cap (blk ("wall", "nam", LaneA), kOr120),
+            cap (blk ("clean", "nam", LaneB), kDeluxe),
+            blk ("dig", "digital", Post, { { "sync", 3 }, { "mix", 0.28f }, { "feedback", 0.4f } }),
+            blk ("hall", "hall", Post, { { "decay", 5 }, { "mix", 0.28f } }),
+            blk ("frz", "freeze", Post) });
+        p["scenes"] = json::array ({
+            mkScene ("Still", json::object(), { { "hall", { { "3", 0.38 } } } }, 0.05),
+            mkScene ("Stir", { { "muff", false } }, json::object(), 0.5),
+            mkScene ("Slide", json::object(), json::object(), 0.85),
+            mkScene ("Avalanche", json::object(), { { "hall", { { "0", 10.0 }, { "3", 0.45 } } }, { "dig", { { "1", 0.65 } } } }, 1.0) });
+        p["stomp"] = { "muff", "dig", "hall", "frz" };
+        presets.push_back (p);
+    }
+    // Sunn Slab: Neurosis and the slow end of Isis. Sunns on one lane, the Orange on the other
+    {
+        json p;
+        p["name"] = "Sunn Slab"; p["bpm"] = 66; p["mode"] = 0; p["glide"] = 1; p["scene"] = 0;
+        p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
+        p["blend"] = 0.6; p["in"] = 0; p["out"] = 0;
+        p["expr"] = { { "to", "blend" } };
+        p["blocks"] = json::array ({
+            blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -52 }, { "release", 80 } }),
+            blk ("sub", "sub", Pre, { { "sub", 0.7f }, { "tone", 0.3f } }, false),
+            blk ("rat", "rat", LaneA, { { "dist", 0.45f }, { "filter", 0.4f } }),
+            cap (blk ("sunn", "nam", LaneA), kSunn),
+            cap (blk ("orange", "nam", LaneB), kOr120),
+            blk ("tape", "tape", Post, { { "time", 455 }, { "feedback", 0.35f }, { "mix", 0.2f } }, false),
+            blk ("room", "room", Post, { { "size", 0.75f }, { "decay", 1.6f }, { "mix", 0.22f } }) });
+        p["scenes"] = json::array ({
+            mkScene ("Riff"),
+            mkScene ("Slab", { { "sub", true } }),
+            mkScene ("Drag", { { "tape", true } }, { { "room", { { "3", 0.36 } } } }),
+            mkScene ("Hush", { { "rat", false }, { "tape", true } }, { { "sunn", { { "0", -10.0 } } }, { "orange", { { "0", -10.0 } } } }, 0.4) });
+        p["stomp"] = { "sub", "rat", "tape", "room" };
+        presets.push_back (p);
+    }
     return json { { "v", 1 }, { "factory", kFactoryVersion }, { "presets", presets }, { "current", 0 }, { "learnt", json::object() }, { "interfaceDbu", 6.0 } };
 }
 
@@ -395,19 +552,47 @@ void KonsoleRig::applyPreset (bool caps)
     if (caps && up) { loadCaptures(); loadPedals(); }
 }
 
+// the file a NAM block plays: the one picked for it, else the one it was voiced for if it's here
+std::string KonsoleRig::captureFor (const json& b) const
+{
+    if (b.contains ("cap")) return b.value ("cap", std::string());
+    if (! b.contains ("want")) return {};
+    const auto& w = b["want"];
+    const auto files = captureFiles();
+    if (doc.contains ("wanted") && doc["wanted"].is_object())
+    {
+        const auto picked = doc["wanted"].value (w.value ("id", std::string()), std::string());
+        if (std::find (files.begin(), files.end(), picked) != files.end()) return picked;
+    }
+    for (const auto& f : files)
+    {
+        const auto has = words (f.substr (0, f.size() - 4));
+        bool all = ! w["match"].empty();
+        for (const auto& m : w["match"]) all = all && has.count (m.get<std::string>()) > 0;
+        if (all) return f;
+    }
+    return {};
+}
+
+void KonsoleRig::capturesChanged() { if (up) loadCaptures(); }
+
 void KonsoleRig::loadCaptures()
 {
     for (const auto& b : preset()["blocks"])
     {
         if (b.value ("type", std::string()) != "nam") continue;
-        const std::string file = b.value ("cap", std::string());
+        const std::string file = captureFor (b);
         auto* nb = dynamic_cast<NamAmp*> (eng.block (b["uid"]));
         if (nb == nullptr) continue;
+        const bool wants = b.contains ("want");
+        const bool wantsCab = wants && b["want"].value ("cab", false);
+        nb->setStandIn (wants ? b["want"].value ("stand", 1) : 1, wantsCab, wants ? b["want"].value ("name", std::string()) : std::string());
         if (file.empty()) { if (! nb->file().empty()) nb->unload(); continue; }
         const auto path = (fs::path (capturesDir) / file).string();
         if (nb->file() == path) continue;
         std::string err;
-        if (! nb->load (path, err) && toast) toast (upper (err));
+        if (! nb->load (path, err)) { if (toast) toast (upper (err)); }
+        else if (wantsCab && ! b.contains ("cap")) nb->markCab();   // known to include one, whether the file says so or not
     }
 }
 
@@ -780,6 +965,7 @@ std::string KonsoleRig::stateJson() const
         json e { { "uid", uid }, { "type", b["type"] }, { "name", d->name }, { "sec", b.value ("sec", 0) }, { "on", onIn (b, scene) }, { "v", v }, { "sceneOwn", own } };
         if (b.contains ("mv")) e["mv"] = b["mv"];
         if (b.contains ("cap")) e["cap"] = b["cap"];
+        else if (b.contains ("want")) { const auto f = captureFor (b); if (! f.empty()) e["cap"] = f; }
         if (b.contains ("bp")) e["bp"] = b["bp"];
         auto* self = const_cast<KonsoleRig*> (this);
         if (auto* blk = self->eng.block (uid)) { const auto st = blk->status(); if (! st.empty()) e["status"] = st; }
@@ -1064,6 +1250,12 @@ std::string KonsoleRig::message (const json& m)
         auto* b = findBlock (uid);
         if (b == nullptr) return {};
         (*b)["cap"] = m.value ("file", std::string());
+        // picked for a block that was waiting for one: every preset that wants the same amp has it now
+        if (b->contains ("want") && ! (*b)["cap"].get<std::string>().empty())
+        {
+            if (! doc.contains ("wanted") || ! doc["wanted"].is_object()) doc["wanted"] = json::object();
+            doc["wanted"][(*b)["want"].value ("id", std::string())] = (*b)["cap"];
+        }
         loadCaptures();
         // a capture with its own cab: the cab after it in the same lane switches off
         if (auto* nb = dynamic_cast<NamAmp*> (eng.block (uid)); nb && nb->hasCab())

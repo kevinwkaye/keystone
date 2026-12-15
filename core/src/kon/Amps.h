@@ -7,8 +7,10 @@
 // Yeh and Smith's analysis), and a push-pull power stage with supply sag, presence and
 // resonance. The NAM block plays any capture, hit at the level it was captured at and
 // loudness-matched, with the same EQ after it; with no capture loaded it falls back to the
-// Simple amp's Crunch so it's never silent.
+// Simple amp so it's never silent: Crunch, or the voice (and the cab) a starter preset asks
+// for while it waits for its capture.
 #include "Block.h"
+#include "Cabs.h"
 #include "KonDsp.h"
 #include "../Drive.h"   // CaptureSlot (NAM handover to the audio thread)
 
@@ -231,15 +233,15 @@ public:
         sr = s;
         maxBlock = mb;
         fallback.prepare (s, mb);
-        float fv[kMaxParams];
-        for (size_t i = 0; i < fallback.def.params.size(); ++i) fv[i] = fallback.def.params[i].def;
-        fallback.update (fv);
+        standCabSim.prepare (s, mb);
+        standNow = -1;
+        followStandIn();
         insBuf.assign ((size_t) mb, 0.0);
         outsBuf.assign ((size_t) mb, 0.0);
         inG.setTime (0.03f, sr); outG.setTime (0.03f, sr);
         reset();
     }
-    void reset() override { bass.reset(); mid.reset(); treble.reset(); pres.reset(); fallback.reset(); }
+    void reset() override { bass.reset(); mid.reset(); treble.reset(); pres.reset(); fallback.reset(); standCabSim.reset(); }
     void update (const float* v) override
     {
         userIn = v[0];
@@ -271,16 +273,29 @@ public:
         }
 #endif
         (void) c;
-        // no capture yet: the Simple amp's Crunch, so the block always sounds like an amp
+        // no capture yet: the Simple amp stands in, so the block always sounds like an amp
+        followStandIn();
         for (int i = 0; i < n; ++i) io[i] *= dbToGain (userIn);
         fallback.process (io, n, c);
+        if (standNow >= 3) standCabSim.process (io, n, c);
         for (int i = 0; i < n; ++i) io[i] = pres.process (treble.process (mid.process (bass.process (io[i])))) * dbToGain (userOut);
     }
     std::string status() const override
     {
         std::lock_guard<std::mutex> l (nameLock);
-        return name.empty() ? std::string ("No capture: the Simple amp stands in") : name;
+        if (! name.empty()) return name;
+        return waiting.empty() ? std::string ("No capture: the Simple amp stands in") : "Waiting for " + waiting;
     }
+    // control thread: what plays until the capture arrives. voice 0 clean, 1 crunch, 2 heavy;
+    // withCab when the capture it's waiting for includes one (the preset has no cab block then)
+    void setStandIn (int voice, bool withCab, const std::string& waitingFor)
+    {
+        standIn.store (std::clamp (voice, 0, 2) + (withCab ? 3 : 0), std::memory_order_relaxed);
+        std::lock_guard<std::mutex> l (nameLock);
+        waiting = waitingFor;
+    }
+    // a capture known to include its cab (TONE3000's own files don't always say so)
+    void markCab() { cab.store (true); }
     // control thread: load a .nam file. True when it's in (the audio thread picks it up).
     bool load (const std::string& path, std::string& error);
     void unload();
@@ -290,9 +305,31 @@ public:
     // housekeeping thread
     void idle() override { slot.collect(); }
 private:
+    // audio thread (and prepare): the stand-in's voice, set when the preset changes it
+    void followStandIn()
+    {
+        const int want = standIn.load (std::memory_order_relaxed);
+        if (want == standNow) return;
+        standNow = want;
+        const int voice = want % 3;
+        float fv[kMaxParams] {};
+        for (size_t i = 0; i < fallback.def.params.size(); ++i) fv[i] = fallback.def.params[i].def;
+        fv[6] = (float) voice;
+        if (want != 1)   // plain Crunch is the stand-in there has always been
+        {
+            static const float gain[] = { 0.4f, 0.45f, 0.45f };
+            fv[0] = gain[voice];
+        }
+        fallback.update (fv);
+        float cv[kMaxParams] {};
+        cv[0] = voice == 0 ? 0.0f : 2.0f; cv[1] = 0.5f; cv[2] = 0.1f;
+        standCabSim.update (cv);
+    }
     float sr = 48000;
     int maxBlock = 512;
     float userIn = 0, userOut = 0;
+    std::atomic<int> standIn { 1 };
+    int standNow = -1;
 #ifdef KEYSTONE_WITH_NAM
     std::vector<NAM_SAMPLE> insBuf, outsBuf;
 #else
@@ -301,10 +338,11 @@ private:
     Smoothed inG, outG;
     Biquad bass, mid, treble, pres;
     SimpleAmp fallback;
+    Cab standCabSim;
     ks::CaptureSlot slot;
     std::atomic<float> inCal { 0 }, outCal { 0 }, measured { 0 };
     std::atomic<bool> cab { false };
     mutable std::mutex nameLock;
-    std::string name, path_;
+    std::string name, path_, waiting;
 };
 } // namespace ks::kon
