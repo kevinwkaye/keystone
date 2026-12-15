@@ -41,6 +41,13 @@
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/json" />
             </intent-filter>
+            <!-- TONE3000 handing back the tone you picked (0.7.14) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="keystone" android:host="tone3000" />
+            </intent-filter>
             <intent-filter android:label="Send to Keystone">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

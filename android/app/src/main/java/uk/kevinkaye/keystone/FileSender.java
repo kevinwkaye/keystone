@@ -50,6 +50,11 @@ final class FileSender {
 
     void cancel() { stop = true; }
 
+    // this one's about to be sent again: what happened to it last time no longer counts
+    void again(String name) {
+        synchronized (queue) { queue.removeIf(q -> q.name.equals(name) && !q.state.equals("next") && !q.state.equals("sending")); }
+    }
+
     void clear() {
         synchronized (queue) { if (!busy) queue.clear(); }
         report();
@@ -81,14 +86,14 @@ final class FileSender {
     }
 
     // a file name with nothing in it Keystone would refuse
-    private static String plain(String name) {
+    static String plain(String name) {
         String n = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\\\:*?\"<>|]", "-").replace("..", ".");
         while (n.startsWith(".")) n = n.substring(1);
         if (n.length() > 110) n = n.substring(0, 100) + n.substring(Math.max(100, n.length() - 4));
         return n.isEmpty() ? "file" : n;
     }
 
-    private static void copy(InputStream in, OutputStream out, long most) throws Exception {
+    static void copy(InputStream in, OutputStream out, long most) throws Exception {
         byte[] b = new byte[65536];
         long all = 0;
         int n;

@@ -91,7 +91,7 @@ final class Updater {
     }
     private static ConnectivityManager.NetworkCallback held;
 
-    private static HttpURLConnection open(String url) throws Exception {
+    static HttpURLConnection open(String url) throws Exception {
         Network n = internet();
         return (HttpURLConnection) (n != null ? n.openConnection(new URL(url)) : new URL(url).openConnection());
     }

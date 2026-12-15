@@ -41,6 +41,8 @@ public class MainActivity extends Activity {
     private Updater updater;
     private FileSender files;
     private ReportFetcher reports;
+    private Tone3000 tones;
+    private final List<String> early = new ArrayList<>();   // for the page, from before it had loaded
     private static final int PICK_FILES = 4711;
 
     @SuppressLint({ "SetJavaScriptEnabled", "AddJavascriptInterface" })
@@ -69,6 +71,8 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 pageReady = true;
                 if (pendingStatus != null) deliverStatus(pendingStatus);
+                for (String js : early) web.evaluateJavascript(js, null);
+                early.clear();
             }
         });
         web.addJavascriptInterface(new Bridge(), "KeystoneNative");
@@ -89,6 +93,12 @@ public class MainActivity extends Activity {
                 json -> toPage("onFiles", json),
                 this::sendIfLinked,
                 () -> linked);
+
+        // TONE3000 can come back to a Keystone that Android had closed, so its news waits for the page
+        tones = new Tone3000(this, json -> ui.post(() -> {
+            String js = "KS.onTone && KS.onTone(" + json + ")";
+            if (pageReady) web.evaluateJavascript(js, null); else early.add(js);
+        }), files);
 
         reports = new ReportFetcher(this,
                 json -> toPage("onReport", json),
@@ -152,6 +162,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void takeShared(Intent i) {
         if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && tones.take(i.getData())) return;   // back from TONE3000 (0.7.14)
         List<android.net.Uri> got = new ArrayList<>();
         if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) got.add(i.getData());
         else if (Intent.ACTION_SEND.equals(i.getAction())) {
@@ -326,6 +337,25 @@ public class MainActivity extends Activity {
             if (url == null || !url.startsWith("https://")) return;
             ui.post(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))); } catch (Exception ignored) { } });
         }
+
+        // TONE3000 inside Konsole (0.7.14)
+        @JavascriptInterface
+        public String toneStatus() { return tones.statusJson(); }
+
+        @JavascriptInterface
+        public void toneBrowse() { ui.post(() -> tones.browse("amp_amp-cab")); }
+
+        @JavascriptInterface
+        public void toneList(String which) { if (which != null) tones.list(which); }
+
+        @JavascriptInterface
+        public void toneOpen(String id) { if (id != null) tones.openTone(id); }
+
+        @JavascriptInterface
+        public void toneSend(String model) { if (model != null) tones.send(model); }
+
+        @JavascriptInterface
+        public void toneSignOut() { tones.signOut(); }
 
         // Update firmware and the phone app
         // Send files to Keystone: the phone's own file picker, several at once

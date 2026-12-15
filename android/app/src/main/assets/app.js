@@ -687,6 +687,7 @@ var KS = (function () {
     S.report = m;
     if (onRig()) queueRender(true);
   }
+  function onTone(m) { if (window.KON) KON.onTone(m); if (S.konOn) render(true); }   // TONE3000 (0.7.14)
   function onFiles(m) {
     var was = S.files;
     S.files = m;
@@ -2126,11 +2127,13 @@ var KS = (function () {
       var kkey = 'kon:' + (KON.viewKey ? KON.viewKey() : ''), ky = window.scrollY;
       var gw = document.getElementById('kGridWrap'), gx = gw ? gw.scrollLeft : 0;
       var sw = document.getElementById('kStrip'), sx = sw ? sw.scrollLeft : 0;   // the editor's chain keeps its place too
+      var mg = document.getElementById('kModels'), my = mg ? mg.scrollTop : 0;   // and a tone's models
       app.innerHTML = KON.render({ S: S, send: send, toast: toast, refresh: function () { render(true); } });
       if (kkey === lastScreenKey) {
         window.scrollTo(0, ky);
         var ng = document.getElementById('kGridWrap'); if (ng && gx) ng.scrollLeft = gx;
       } else window.scrollTo(0, 0);
+      mg = document.getElementById('kModels'); if (mg && my) mg.scrollTop = my;
       var ns = document.getElementById('kStrip');
       if (ns) {
         ns.scrollLeft = sx;
@@ -2652,5 +2655,5 @@ var KS = (function () {
   try { if (window.KeystoneNative && KeystoneNative.reportStatus) S.report = JSON.parse(KeystoneNative.reportStatus()); } catch (e) {}
   setInterval(function () { if (connected()) strip(); }, 1000);
   render();
-  return { onMessage: onMessage, onLink: onLink, back: back, state: S, refresh: function () { render(true); }, onUpdate: onUpdate, onFiles: onFiles, onReport: onReport };
+  return { onMessage: onMessage, onLink: onLink, back: back, state: S, refresh: function () { render(true); }, onUpdate: onUpdate, onFiles: onFiles, onTone: onTone, onReport: onReport };
 })();

@@ -45,6 +45,7 @@ var KON = (function () {
   function fromPos(p, x) { x = Math.max(0, Math.min(1, x)); return p.log && p.min > 0 ? p.min * Math.pow(p.max / p.min, x) : p.min + (p.max - p.min) * x; }
   function setValue(uid, i, v, sceneOnly) {
     var b = blockBy(uid); if (b) b.v[i] = v;
+    if (K) { K.edited = true; K.undo = Math.max(1, K.undo || 0); K.redo = 0; K.hear = false; }   // the Pi counts them properly
     pendingSet[uid + ':' + i] = { uid: uid, i: i, v: v, sceneOnly: !!sceneOnly };
     if (!setTimer) setTimer = setTimeout(function () {
       setTimer = null;
@@ -139,6 +140,7 @@ var KON = (function () {
       '<footer class="k-foot">' + (hasLanes() || twoLanes ? '<button type="button" class="k-blend" data-kgo="split"><span class="label">Blend</span><span class="flip a">A ' + bl + '</span><span class="flip b">B ' + (100 - bl) + '</span></button>' : '') +
       '<span class="small k-hint">Tap a block to open it, or + to add one.' + (hasLanes() ? ' The split and blend dots open Split and blend.' : '') + '</span>' +
       (hasLanes() ? '' : '<button type="button" class="k-mini' + (twoLanes ? ' on' : '') + '" data-kact="lanes">' + (twoLanes ? 'One path' : 'Use two lanes') + '</button>') +
+      stepArrows() +
       '<button type="button" class="k-mini" data-kgo="play">Play</button>' +
       '<span class="k-lim"><b>' + lim.blocks + ' of ' + lim.maxBlocks + ' blocks</b><span class="small">NAM ' + lim.nam + ' of ' + lim.maxNam + '</span></span></footer></section>';
   }
@@ -207,7 +209,7 @@ var KON = (function () {
     if (!c || c.mine) return;
     if (c.off) { A.toast('NO ROOM FOR THAT ONE'); return; }
     var m = { op: 'swap', uid: b.uid, type: c.type };
-    if (c.cap) { m.cap = c.cap; A.toast('LOADING'); }
+    if (c.cap) { m.cap = c.cap; m.hasCab = gearHasCab(credit(c.cap)); A.toast('LOADING'); }
     valSel = null; sheet = null;
     send(m);
   }
@@ -249,25 +251,21 @@ var KON = (function () {
     else right = '<div class="k-knobs" style="grid-template-columns:repeat(' + (d.params.length > 10 ? 6 : 5) + ',minmax(0,1fr))">' + d.params.map(function (p, i) { return knob(b, d, i); }).join('') + '</div>';
     return '<section class="k-screen k-ed">' +
       '<header class="k-top"><button type="button" class="back" data-kgo="grid">‹ Done</button>' +
-      '<button type="button" class="flip k-preset" data-kgo="presets">' + esc((K.name || 'Preset').toUpperCase()) + (K.edited ? ' •' : '') + '</button>' +
-      (K.edited ? '<button type="button" class="k-mini" data-kact="save">Save</button>' : '') + '<span class="k-spacer"></span>' + scenePills() + '</header>' +
+      '<button type="button" class="flip k-preset" data-kgo="presets"><span>' + esc((K.name || 'Preset').toUpperCase()) + (K.edited ? ' •' : '') + '</span></button>' +
+      stepButtons() + '<span class="k-spacer"></span>' + scenePills() + '</header>' +
       strip() +
       '<div class="k-edbody"><div class="k-side"><div class="k-siderow"><span class="label">' + esc(d.cat) + '</span><span class="label">' + (at + 1) + ' of ' + Math.max(1, list.length) + '</span></div>' +
       '<div class="k-swap"><button type="button" class="k-arr" data-kstep="-1" aria-label="Previous of this kind"><svg width="14" height="20" viewBox="0 0 14 20" aria-hidden="true"><path d="M11 2 L3 10 L11 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
-      '<button type="button" class="flip k-edname" data-ksheet="names" aria-label="' + esc(shortName(b) + '. See them all') + '"><span>' + esc(d.nam && !b.cap ? (b.status || 'No capture').toUpperCase() : shortName(b)) + '</span></button>' +
+      '<button type="button" class="flip k-edname' + (shortName(b).length > 10 ? ' long' : '') + '" data-ksheet="names" aria-label="' + esc(shortName(b) + '. See them all') + '"><span>' + esc(d.nam && !b.cap ? (b.status || 'No capture').toUpperCase() : shortName(b)) + '</span></button>' +
       '<button type="button" class="k-arr" data-kstep="1" aria-label="Next of this kind"><svg width="14" height="20" viewBox="0 0 14 20" aria-hidden="true"><path d="M3 2 L11 10 L3 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' +
-      '<span class="k-edfrom">' + esc(from) + '</span>' +
+      (d.nam && credit(b.cap) ? creditRow(credit(b.cap)) : '<span class="k-edfrom">' + esc(from) + '</span>') +
       '<button type="button" class="k-wide ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>' +
       '<div class="k-siderow">' + (d.presets && d.presets.length ? '<button type="button" class="k-wide" data-kact="nextStart" aria-label="Next starting point">' + esc(b.bp || 'Starting points') + ' ›</button>' : '') +
       '<button type="button" class="k-wide k-opt' + (sheet && sheet.kind === 'options' ? ' on' : '') + '" data-ksheet="options" aria-label="Options for this block">···</button></div></div>' + right + '</div></section>';
   }
-  // the name tile: everything of this kind, and where captures come in
+  // the name tile: everything of this kind (an amp's opens Amps and captures instead)
   function namesPanel(b, d, list) {
-    var amp = d.cat === 'Amp';
-    return '<div class="k-panel"><div class="k-siderow"><b>' + (amp ? 'Amps and captures' : esc(d.cat)) + '</b><button type="button" class="k-mini" data-kact="sheetDone">Close</button></div>' +
-      (amp ? '<div class="k-addcap">' + (window.KeystoneNative && KeystoneNative.filesPick ? '<button type="button" class="k-mini on" data-kact="capAdd">Add from this phone</button>' : '') +
-        (window.KeystoneNative && KeystoneNative.openWeb ? '<button type="button" class="k-mini" data-kact="capWeb">Open TONE3000</button>' : '') +
-        '<span class="small">Download a capture, then tap it and choose Keystone. Zips are fine.</span></div>' + capProgress() : '') +
+    return '<div class="k-panel"><div class="k-siderow"><b>' + esc(d.cat) + '</b><button type="button" class="k-mini" data-kact="sheetDone">Close</button></div>' +
       '<div class="k-names">' + list.map(function (c, i) {
         return '<button type="button" class="k-nm' + (c.mine ? ' on' : '') + (c.off ? ' off' : '') + '" data-kname="' + i + '"><b>' + esc(c.name) + '</b><span>' + esc(c.from) + '</span></button>'; }).join('') + '</div></div>';
   }
@@ -369,6 +367,7 @@ var KON = (function () {
   var wantCap = null;
   function onFiles(m) {
     if (!A) return;
+    onTrying(m);
     if (wantCap) {
       var sent = (m.files || []).filter(function (x) { return x.state === 'sent' && /\.nam$/i.test(x.name); });
       if (!m.busy && sent.length) {
@@ -376,8 +375,137 @@ var KON = (function () {
         if (blockBy(uid)) { send({ op: 'swap', uid: uid, type: 'nam', cap: file }); sheet = null; }
       } else if (!m.busy && (m.files || []).some(function (x) { return x.state === 'failed'; })) wantCap = null;
     }
-    if (view === 'block') A.refresh();
+    if (view === 'block' || view === 'caps' || view === 'pick') A.refresh();
   }
+
+  // ---- undo, redo, Saved or Mine (0.7.14) ----
+  function stepArrows() {
+    var arrow = function (flip) { return '<svg width="22" height="20" viewBox="0 0 22 20" aria-hidden="true"' + (flip ? ' style="transform:scaleX(-1)"' : '') + '><path d="M7 2 L2 7 L7 12 M2 7 H14 A5 5 0 0 1 14 17 H9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'; };
+    return '<button type="button" class="k-step' + (K.undo ? '' : ' dim') + '" data-kact="undo" aria-label="Undo">' + arrow(false) + '</button>' +
+      '<button type="button" class="k-step' + (K.redo ? '' : ' dim') + '" data-kact="redo" aria-label="Redo">' + arrow(true) + '</button>';
+  }
+  function stepButtons() {
+    var ch = K.edited;
+    return stepArrows() +
+      '<div class="k-ab' + (ch ? '' : ' dim') + '"><button type="button" class="' + (K.hear ? 'on' : '') + '" data-kact="hearSaved" aria-label="Play the saved version">Saved</button>' +
+      '<button type="button" class="' + (K.hear ? '' : 'on') + '" data-kact="hearMine" aria-label="Play your changes">Mine</button></div>' +
+      (ch && !K.hear ? '<button type="button" class="k-mini k-save" data-kact="save">Save</button>' : '');
+  }
+
+  // ---- TONE3000 (0.7.14) ----
+  // You choose on TONE3000's own page and come back with a tone. Tapping one of its models sends it
+  // to the Pi and puts it on your amp, so you pick by ear.
+  var T3 = { signedIn: false, user: {}, credits: {}, lists: {}, tone: null, why: '', opening: false, tried: [], base: 0, n: 0, want: null, read: false };
+  var capTab = 'here';
+  var GEAR = { 'amp': 'Amp head', 'amp-cab': 'Amp and cab', 'full-rig': 'Amp and cab', 'pedal': 'Pedal', 'cab': 'Cab' };
+  function native(fn) { return window.KeystoneNative && KeystoneNative[fn]; }
+  function readTone() {
+    if (T3.read || !native('toneStatus')) return;
+    T3.read = true;
+    try { takeStatus(JSON.parse(KeystoneNative.toneStatus())); } catch (e) { }
+  }
+  function takeStatus(m) { T3.signedIn = !!m.signedIn; T3.user = m.user || {}; T3.credits = m.credits || {}; }
+  function credit(f) { readTone(); return f && T3.credits[f] || null; }
+  function gearHasCab(c) { return !!c && (c.gear === 'amp-cab' || c.gear === 'full-rig'); }
+  function gearText(c) { return (GEAR[c.gear] || 'Amp') + ' · ' + String(c.format || 'nam').toUpperCase(); }
+  // a picture that won't load leaves the plain tile behind it
+  function pic(src, cls) { return '<span class="k-pic ' + (cls || '') + '">' + (src ? '<img src="' + esc(src) + '" alt="" onerror="this.remove()">' : '') + '</span>'; }
+  var T3K = '<img class="k-t3k" src="t3k.svg" alt="TONE3000">';
+  var LOGO = '<button type="button" class="k-logo" data-kact="toneSite" aria-label="Powered by TONE3000. Open their website"><span>Powered by</span><img src="tone3000.svg" alt="TONE3000"></button>';
+  function creditRow(c) {
+    return '<button type="button" class="k-credit" data-ksheet="names">' + pic(c.picture || c.image, 'small') + '<span class="two"><span>' + esc(gearText(c)) + '</span><span>by ' + esc(c.by) + '</span></span>' + T3K + '</button>';
+  }
+  function toneCard(attr, on, off, p, title, l1, l2, mark) {
+    return '<button type="button" class="k-tone' + (on ? ' on' : '') + (off ? ' off' : '') + '" ' + attr + '>' + p + '<span class="two"><b>' + esc(title) + '</b><span>' + esc(l1) + '</span><span>' + esc(l2) + '</span></span>' + (mark ? T3K : '') + '</button>';
+  }
+  function capsScreen() {
+    var b = blockBy(sel), d = defOf(b);
+    if (!b || !d) { view = 'grid'; return gridScreen(); }
+    readTone();
+    var t3 = native('toneBrowse'), body;
+    if (capTab === 'here') {
+      body = choices(b).map(function (c, i) {
+        var k = c.cap && credit(c.cap);
+        return k ? toneCard('data-kname="' + i + '"', c.mine, c.off, pic(k.picture || k.image), c.name, gearText(k), 'by ' + k.by, true)
+          : toneCard('data-kname="' + i + '"', c.mine, c.off, '<span class="k-pic word">' + (c.cap ? 'NAM' : 'AMP') + '</span>', c.name, c.cap ? 'Capture' : c.from || 'Built in', c.cap ? 'From your phone' : 'Built in', false);
+      }).join('');
+    } else {
+      var list = T3.lists[capTab];
+      body = !list ? '<p class="small k-note">' + esc(T3.why || 'Asking TONE3000') + '</p>'
+        : (list.length ? list.map(function (t) { return toneCard('data-ktone="' + esc(t.id) + '"', false, false, pic(t.image), t.title, gearText(t) + (t.count ? ' · ' + t.count : ''), 'by ' + t.by, false); }).join('')
+          : '<p class="small k-note">' + ({ favorited: 'No favourite amps yet. Tap the heart on one at TONE3000 and it shows here.', downloaded: 'No amps downloaded yet.', created: 'You haven\'t shared any amps.' }[capTab] || 'Nothing here just now.') + '</p>') +
+          '<button type="button" class="k-tone more" data-kact="toneBrowse"><span class="two"><b>Find more</b><span>Browse every amp on TONE3000</span></span>' + T3K + '</button>';
+    }
+    var tabs = [['here', 'On Keystone'], ['favorited', 'Favourites'], ['downloaded', 'Downloaded'], ['created', 'Created'], ['trending', 'Trending']];
+    return '<section class="k-screen k-caps"><header class="k-top"><button type="button" class="back" data-kgo="block">‹ Amp</button><span class="k-title">Amps and captures</span><span class="k-spacer"></span>' +
+      (native('filesPick') ? '<button type="button" class="k-mini" data-kact="capAdd">Add from this phone</button>' : '') +
+      (t3 ? '<button type="button" class="k-mini k-browse" data-kact="toneBrowse">Browse TONE3000' + T3K + '</button>' : '') + '</header>' +
+      (t3 ? '<div class="k-tabs">' + tabs.map(function (t) { return '<button type="button" class="' + (capTab === t[0] ? 'on' : '') + '" data-ktab="' + t[0] + '">' + t[1] + '</button>'; }).join('') +
+        '<span class="k-spacer"></span>' + (capTab !== 'here' && T3.user.username ? '<button type="button" class="k-me" data-kact="toneOut" aria-label="Sign out of TONE3000">' + pic(T3.user.avatar, 'round') + '<span>' + esc(T3.user.username) + ' · Sign out</span></button>' : '') + LOGO + '</div>' : '') +
+      capProgress() + '<div class="k-tones">' + body + '</div></section>';
+  }
+  function splashScreen() {
+    return '<section class="k-screen k-splash"><header class="k-top"><button type="button" class="back" data-kgo="caps">‹ Not now</button></header><div class="k-splashbody">' +
+      '<div class="k-with"><b>KEYSTONE</b><span aria-hidden="true">+</span><img src="tone3000.svg" alt="TONE3000"></div>' +
+      '<div class="k-why"><h1>Thousands of real amps, straight onto your board</h1><p>Sign in once with your email and the 6-digit code TONE3000 sends you. Pick an amp and Keystone puts it on the block you were editing.</p>' +
+      (T3.why ? '<p class="k-bad">' + esc(T3.why) + '</p>' : '') + '<button type="button" class="k-mini on k-go" data-kact="toneGo">Continue</button></div></div></section>';
+  }
+  function pickScreen() {
+    var b = blockBy(sel), t = T3.tone;
+    if (!b) { view = 'grid'; return gridScreen(); }
+    var top = '<section class="k-screen k-pickt"><header class="k-top"><button type="button" class="back" data-kgo="caps">‹ Amps and captures</button><span class="k-spacer"></span>' + LOGO + '</header>';
+    if (!t) return top + '<p class="small k-note">' + esc(T3.why || 'Getting it from TONE3000') + '</p></section>';
+    var now = t.models.filter(function (m) { return b.cap === m.file && T3.tried.indexOf(m.file) >= 0; })[0];
+    var f = T3.want && A.S.files ? (A.S.files.files || []).filter(function (x) { return x.name === T3.want.file; })[0] : null;
+    var say = T3.want ? T3.want.name + (f && f.state === 'sending' ? ': sending to Keystone, ' + f.pct + '%' : ': getting it from TONE3000')
+      : T3.why ? T3.why : now ? now.name + ' is on your amp. Have a play.' : t.models.length ? 'Tap one and it goes on your amp.' : 'There are no captures in this one that Konsole can play.';
+    return top + '<div class="k-pickbody"><div class="k-about">' + pic(t.image, 'big') + '<h1>' + esc(t.title) + '</h1><span class="small">' + esc(gearText(t)) + ' · ' + t.models.length + (t.models.length === 1 ? ' model' : ' models') + '<br>' +
+      (gearHasCab(t) ? 'Has its own speaker, so your Cab block steps aside' : 'No speaker in it, so your Cab block stays on') + '</span><span class="k-by">' + pic(t.avatar, 'round') + 'by ' + esc(t.by) + '</span>' +
+      (t.about ? '<p class="small">' + esc(t.about) + '</p>' : '') + '</div>' +
+      '<div class="k-models"><span class="label">Choose a model by ear</span><div class="k-modelgrid" id="kModels">' + t.models.map(function (m, i) { return '<button type="button" class="' + (now === m ? 'on' : T3.want && T3.want.id === m.id ? 'wait' : '') + '" data-kmodel="' + i + '">' + esc(m.name) + '</button>'; }).join('') + '</div>' +
+      '<span class="small" role="status">' + esc(say) + '</span><div class="k-keep"><button type="button" class="k-mini on' + (now ? '' : ' dim') + '" data-kact="toneKeep">' + (now ? 'Keep ' + esc(now.name) : 'Done') + '</button>' +
+      (T3.tried.length ? '<button type="button" class="k-mini" data-kact="toneBack">Put my old amp back</button>' : '') + '</div></div></div></section>';
+  }
+  function tryModel(m) {
+    if (!m || !K) return;
+    T3.why = '';
+    var c = T3.credits[m.file];
+    if ((K.captures || []).indexOf(m.file) >= 0 && (!c || c.model === m.id)) { T3.want = null; putOn(m.file); }   // already on the Pi
+    else { T3.want = { id: m.id, name: m.name, file: m.file, uid: sel }; if (A.S.files) A.S.files.files = (A.S.files.files || []).filter(function (x) { return x.name !== m.file; }); KeystoneNative.toneSend(m.id); }
+    A.refresh();
+  }
+  function putOn(file) {
+    if (!T3.tried.length) { T3.base = K.undoAt || 0; T3.n = Date.now() % 1000000; }
+    if (T3.tried.indexOf(file) < 0) T3.tried.push(file);
+    send({ op: 'swap', uid: sel, type: 'nam', cap: file, hasCab: gearHasCab(T3.tone), try: T3.n });
+  }
+  // a model that was on its way has landed, or hasn't
+  function onTrying(m) {
+    if (!T3.want) return;
+    var f = (m.files || []).filter(function (x) { return x.name === T3.want.file; })[0];
+    if (!f) return;
+    if (f.state === 'sent') { var w = T3.want; T3.want = null; if (view === 'pick' && sel === w.uid) { if (!T3.tried.length) T3.fresh = []; putOn(w.file); (T3.fresh = T3.fresh || []).push(w.file); } }
+    else if (f.state === 'failed' || f.state === 'stopped') { T3.want = null; T3.why = f.why || 'That didn\'t arrive. Tap it again'; }
+  }
+  // the ones sent only to try are cleared off the Pi. It keeps any that a preset plays
+  function endTry() {
+    if (T3.fresh && T3.fresh.length) send({ op: 'dropCaptures', files: T3.fresh });
+    T3.tried = []; T3.fresh = []; T3.want = null; T3.why = '';
+  }
+  function onTone(m) {
+    if (m.t === 'status') { T3.read = true; takeStatus(m); if (T3.signedIn && view === 'splash') view = 'caps'; return; }
+    if (m.t === 'list') { T3.lists[m.which] = m.tones || []; return; }
+    if (m.t === 'problem') { T3.why = m.why; T3.signedIn = !!m.signedIn; T3.want = null; T3.opening = false; if (A && view !== 'pick' && view !== 'splash' && capTab === 'here') A.toast(String(m.why).toUpperCase()); return; }
+    if (m.t !== 'opening' && m.t !== 'tone') return;
+    T3.opening = false;
+    if (m.t === 'opening') T3.tone = null; else T3.tone = m.tone;
+    T3.why = '';
+    // back from the browser, perhaps to a Keystone that was closed meanwhile: the amp you were on, or the first
+    if (K && !blockBy(sel)) { var amp = K.blocks.filter(function (b) { var d = defOf(b); return d && d.cat === 'Amp'; })[0]; sel = amp ? amp.uid : null; }
+    if (sel) { if (view !== 'pick') { T3.tried = []; T3.fresh = []; } view = 'pick'; sheet = null; }
+    else late = true;
+  }
+  var late = false;   // a tone that arrived before Konsole's state did
 
   // ---- split and blend ----
   function splitScreen() {
@@ -555,6 +683,9 @@ var KON = (function () {
     switch (view) {
       case 'picker': h = pickerScreen(); break;
       case 'block': h = blockScreen(); break;
+      case 'caps': h = capsScreen(); break;
+      case 'splash': h = splashScreen(); break;
+      case 'pick': h = pickScreen(); break;
       case 'split': h = splitScreen(); break;
       case 'play': h = playScreen(); break;
       case 'loop': h = loopScreen(); break;
@@ -566,14 +697,17 @@ var KON = (function () {
   }
 
   function onState(m) {
+    var first = !K;
     if (K && K.preset !== m.preset) twoLanes = false;
     K = m;
-    if (sel && !blockBy(sel)) { sel = null; sheet = null; if (view === 'block') view = 'grid'; }
+    if (first && late && CAT && T3.tone) { late = false; onTone({ t: 'tone', tone: T3.tone }); }
+    if (sel && !blockBy(sel)) { sel = null; sheet = null; if (view === 'block' || view === 'caps' || view === 'pick' || view === 'splash') view = 'grid'; }
   }
   function onPedal(m) { if (PEDAL && m.uid === PEDAL.uid) { PEDAL.params = m.params || []; if (view === 'pedal') A.refresh(); } }
   function onCatalogue(m) {
     CAT = {}; CATS = m.blocks || [];
     CATS.forEach(function (d) { CAT[d.type] = d; });
+    if (late && K && T3.tone) { late = false; onTone({ t: 'tone', tone: T3.tone }); }
   }
   function meters() {
     if (!A) return;   // before Konsole has drawn once (0.7.6)
@@ -594,11 +728,15 @@ var KON = (function () {
   function back() {
     if (sheet) { sheet = null; A.refresh(); return true; }
     if (valSel) { valSel = null; A.refresh(); return true; }
+    if (view === 'pick') endTry();
+    if (view === 'pick' || view === 'splash') { view = 'caps'; A.refresh(); return true; }
+    if (view === 'caps') { view = 'block'; A.refresh(); return true; }
     if (view !== 'grid') { view = 'grid'; A.refresh(); return true; }
     return false;
   }
   function goView(v) {
     if (v === 'leave') { A.send({ t: 'rig', r: 0 }); return; }   // round to Keystone, never the rig under Konsole (0.7.7)
+    if (view === 'pick' && v !== 'pick') endTry();
     view = v; valSel = null; sheet = null;
     A.refresh();
   }
@@ -609,8 +747,17 @@ var KON = (function () {
     if (d.kknob != null) return true;   // turned, tapped and held by the pointer, above
     if (d.kgo) { goView(d.kgo); return true; }
     if (d.kstep) { stepChoice(+d.kstep); return true; }
+    if (d.ksheet === 'names' && defOf(blockBy(sel)).cat === 'Amp') { capTab = 'here'; goView('caps'); return true; }
     if (d.ksheet) { sheet = sheet && sheet.kind === d.ksheet ? null : { kind: d.ksheet }; A.refresh(); return true; }
-    if (d.kname != null) { var nb = blockBy(sel), nc = choices(nb)[+d.kname]; if (nc && nc.mine) { sheet = null; A.refresh(); } else swapTo(nb, nc); return true; }
+    if (d.ktab) {
+      if (d.ktab !== 'here' && !T3.signedIn) { goView('splash'); return true; }
+      capTab = d.ktab;
+      if (capTab !== 'here') { T3.lists[capTab] = null; T3.why = ''; KeystoneNative.toneList(capTab); }
+      A.refresh(); return true;
+    }
+    if (d.ktone) { T3.tone = null; T3.why = ''; T3.opening = true; KeystoneNative.toneOpen(d.ktone); goView('pick'); return true; }
+    if (d.kmodel != null) { tryModel(T3.tone.models[+d.kmodel]); return true; }
+    if (d.kname != null) { var nb = blockBy(sel), nc = choices(nb)[+d.kname]; if (nc && nc.mine) sheet = null; else swapTo(nb, nc); if (view === 'caps' && !(nc && nc.off)) view = 'block'; A.refresh(); return true; }
     if (d.kblock) { sel = d.kblock; view = 'block'; valSel = null; sheet = null; A.refresh(); return true; }
     if (d.kadd != null) { pickSec = +d.kadd; pickAfter = d.after || ''; view = 'picker'; A.refresh(); return true; }
     if (d.kcat) { pickCat = d.kcat; A.refresh(); return true; }
@@ -663,7 +810,18 @@ var KON = (function () {
           var sb = blockBy(sel), sd = defOf(sb), si = sd.presets.indexOf(sb.bp);
           send({ op: 'blockPreset', uid: sel, i: (si + 1) % sd.presets.length }); break;
         case 'capAdd': wantCap = sel; KeystoneNative.filesPick(); break;
-        case 'capWeb': wantCap = sel; KeystoneNative.openWeb('https://www.tone3000.com/search'); break;
+        case 'undo': send({ op: 'undo' }); break;
+        case 'redo': send({ op: 'redo' }); break;
+        case 'hearSaved': send({ op: 'hear', saved: true }); break;
+        case 'hearMine': send({ op: 'hear', saved: false }); break;
+        case 'toneSite': KeystoneNative.openWeb('https://www.tone3000.com'); break;
+        case 'toneBrowse': if (T3.signedIn) { T3.opening = true; KeystoneNative.toneBrowse(); } else goView('splash'); break;
+        case 'toneGo': T3.opening = true; KeystoneNative.toneBrowse(); break;
+        case 'toneOut': KeystoneNative.toneSignOut(); capTab = 'here'; A.refresh(); break;
+        case 'toneKeep': endTry(); goView('block'); break;
+        case 'toneBack':
+          if (T3.tried.length) send({ op: 'undo', to: T3.base });
+          endTry(); goView('block'); break;
         case 'remove':
           // tap twice, so a stray tap mid-song can't take a block out (0.7.7)
           if (removeArm !== sel) {
@@ -729,5 +887,5 @@ var KON = (function () {
   });
   window.addEventListener('resize', function () { if (A && A.S.konOn) A.refresh(); });
 
-  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, onFiles: onFiles, meters: meters, viewKey: function () { return view + ':' + (view === 'block' || view === 'pedal' ? sel || '' : ''); }, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; twoLanes = false; wantCap = null; } };
+  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, onFiles: onFiles, onTone: onTone, meters: meters, viewKey: function () { return view + ':' + (view === 'block' || view === 'pedal' ? sel || '' : ''); }, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; twoLanes = false; wantCap = null; } };
 })();

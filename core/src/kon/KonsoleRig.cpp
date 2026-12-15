@@ -754,7 +754,7 @@ void KonsoleRig::loadCaptures()
         if (nb->file() == path) continue;
         std::string err;
         if (! nb->load (path, err)) { if (toast) toast (upper (err)); }
-        else if ((wantsCab && ! b.contains ("cap")) || nameHasCab (file.substr (0, file.size() - 4))) nb->markCab();   // known to include one, whether the file says so or not
+        else if (b.value ("hasCab", false) || (wantsCab && ! b.contains ("cap")) || nameHasCab (file.substr (0, file.size() - 4))) nb->markCab();   // known to include one, whether the file says so or not
     }
 }
 
@@ -1481,6 +1481,7 @@ std::string KonsoleRig::handle (const json& m)
         auto* b = findBlock (uid);
         if (b == nullptr) return {};
         (*b)["cap"] = m.value ("file", std::string());
+        b->erase ("hasCab");
         // picked for a block that was waiting for one: every preset that wants the same amp has it now
         if (b->contains ("want") && ! (*b)["cap"].get<std::string>().empty())
         {
@@ -1517,7 +1518,7 @@ std::string KonsoleRig::handle (const json& m)
             for (auto& s : p["scenes"]) if (s.contains ("v")) s["v"].erase (uid);   // another pedal's controls mean nothing here
             if (p["expr"].value ("uid", std::string()) == uid) p["expr"] = { { "to", "none" } };
         }
-        if (d->nam && m.contains ("cap")) (*b)["cap"] = m.value ("cap", std::string());
+        if (d->nam && m.contains ("cap")) { (*b)["cap"] = m.value ("cap", std::string()); if (m.value ("hasCab", false)) (*b)["hasCab"] = true; else b->erase ("hasCab"); }   // TONE3000 says which have a speaker
         touched();
         applyPreset (true);
         if (d->category == Category::Amp) cabFollows (uid);

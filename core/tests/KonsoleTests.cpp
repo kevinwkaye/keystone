@@ -1083,7 +1083,7 @@ int main (int argc, char** argv)
     {
         const fs::path dir = fs::temp_directory_path() / "konsole_states";
         fs::remove_all (dir); fs::create_directories (dir / "caps");
-        for (const char* f : { "Simp AM Clean.nam", "Fender Deluxe Reverb (A2).nam", "Fig A2 OR120 Nrm LG 412.nam" }) fs::copy_file (argv[2], dir / "caps" / f);
+        for (const char* f : { "Simp AM Clean.nam", "Deluxe Reverb.nam", "Fig A2 OR120 Nrm LG 412.nam" }) fs::copy_file (argv[2], dir / "caps" / f);
         Konsole k; k.prepare (kSr, kBlock);
         ks::kon::KonsoleRig r (k, dir.string(), (dir / "caps").string());
         r.load(); r.activate (true);
