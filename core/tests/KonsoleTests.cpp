@@ -902,8 +902,161 @@ static void capturePresets (const char* capture)
     fs::remove_all (dir);
 }
 
+// Undo, redo and Saved or Mine (0.7.14)
+static void undoAndCompare()
+{
+    std::printf ("\nUndo, redo, Saved or Mine\n");
+    using nlohmann::json;
+    const fs::path dir = fs::temp_directory_path() / "konsole_undo";
+    fs::remove_all (dir); fs::create_directories (dir / "caps");
+    Konsole k; k.prepare (kSr, kBlock);
+    ks::kon::KonsoleRig r (k, dir.string(), (dir / "caps").string());
+    std::string said; r.toast = [&] (const std::string& m) { said = m; };
+    r.load(); r.activate (true);
+    auto st = [&] { return json::parse (r.stateJson()); };
+    auto blocks = [&]() -> json { return st()["blocks"]; };   // by value: a range-for over a temporary dangles
+    auto go = [&] (const char* n) { const auto s = st(); for (size_t i = 0; i < s["presets"].size(); ++i) if (s["presets"][i] == n) r.message ({ { "op", "preset" }, { "i", (int) i } }); };
+    auto val = [&] (const std::string& uid, int i) { for (const auto& b : blocks()) if (b["uid"] == uid) return b["v"][(size_t) i].get<float>(); return -1.0f; };
+    auto set = [&] (const std::string& uid, int i, float v) { r.message ({ { "op", "set" }, { "uid", uid }, { "i", i }, { "v", v } }); };
+    go ("Sunday Forecast");
+    auto s0 = st();
+    CHECK (s0["undo"] == 0 && s0["edited"] == false && s0["hear"] == false, "a preset opens with nothing to undo");
+    r.message ({ { "op", "undo" } });
+    CHECK (said == "NOTHING TO UNDO", "undo with nothing to undo says so");
+    r.message ({ { "op", "hear" }, { "saved", true } });
+    CHECK (st()["hear"] == false, "nothing changed, so there's nothing to compare");
+
+    // a dial being turned is one step
+    const float was = val ("tape", 1);
+    for (int i = 0; i < 20; ++i) set ("tape", 1, 0.5f + 0.02f * (float) i);
+    CHECK (st()["undo"] == 1 && st()["edited"] == true, "turning a dial is one step");
+    const float mineV = val ("tape", 1);
+    r.message ({ { "op", "on" }, { "uid", "tape" }, { "on", false } });
+    r.message ({ { "op", "swap" }, { "uid", "tape" }, { "type", "digital" } });
+    CHECK (st()["undo"] == 3, "each change after it is its own step (%d)", st()["undo"].get<int>());
+    r.message ({ { "op", "undo" } });
+    { bool back = false; for (const auto& b : blocks()) if (b["uid"] == "tape") back = b["type"] == "tape" && b["on"] == false; CHECK (back, "undo brings the swapped pedal back, as it was"); }
+    r.message ({ { "op", "undo" } }); r.message ({ { "op", "undo" } });
+    CHECK (std::abs (val ("tape", 1) - was) < 1e-6 && st()["edited"] == false && st()["undo"] == 0 && st()["redo"] == 3, "undone all the way, it's the saved preset again");
+    r.message ({ { "op", "redo" } });
+    CHECK (std::abs (val ("tape", 1) - mineV) < 1e-6 && st()["edited"] == true, "redo puts it back");
+
+    // Saved or Mine, with the sound following
+    r.message ({ { "op", "hear" }, { "saved", true } });
+    CHECK (st()["hear"] == true && std::abs (val ("tape", 1) - was) < 1e-6, "Saved plays the saved one");
+    r.tapSwitch (1);
+    CHECK (st()["scene"] == 1 && st()["hear"] == true, "scenes still change while you compare");
+    r.message ({ { "op", "save" } });
+    CHECK (st()["hear"] == true && st()["edited"] == true, "Save waits until you're back on yours");
+    r.message ({ { "op", "hear" }, { "saved", false } });
+    CHECK (st()["hear"] == false && st()["scene"] == 1 && std::abs (val ("tape", 1) - mineV) < 1e-6, "Mine is untouched, on the scene you moved to");
+    r.message ({ { "op", "hear" }, { "saved", true } });
+    set ("tape", 2, 0.77f);
+    CHECK (st()["hear"] == false && std::abs (val ("tape", 1) - was) < 1e-6 && std::abs (val ("tape", 2) - 0.77f) < 1e-6, "a change made on Saved starts from Saved");
+    r.message ({ { "op", "undo" } });
+    CHECK (std::abs (val ("tape", 1) - mineV) < 1e-6, "and one undo brings yours back");
+
+    // the preset keeps both versions when you leave it, and over a restart
+    go ("Wall of Light"); CHECK (st()["undo"] == 0 && st()["edited"] == false, "another preset has steps of its own");
+    go ("Sunday Forecast"); CHECK (st()["edited"] == true && std::abs (val ("tape", 1) - mineV) < 1e-6, "your version is there when you come back");
+    r.message ({ { "op", "hear" }, { "saved", true } });   // even if it's switched off while Saved plays
+    r.activate (false);
+    go ("Sunday Forecast");
+    {
+        Konsole k2; k2.prepare (kSr, kBlock);
+        ks::kon::KonsoleRig r2 (k2, dir.string(), (dir / "caps").string());
+        r2.load();
+        auto a = json::parse (r2.stateJson());
+        CHECK (a["name"] == "Sunday Forecast" && a["edited"] == true, "still yours, and still marked as changed, after a restart");
+        r2.message ({ { "op", "hear" }, { "saved", true } });
+        a = json::parse (r2.stateJson());
+        float v = -1; for (const auto& b : a["blocks"]) if (b["uid"] == "tape") v = b["v"][1];
+        CHECK (a["hear"] == true && std::abs (v - was) < 1e-6, "and the saved version is too");
+    }
+    r.activate (true);
+
+    // the scene you're on, tapped again
+    r.message ({ { "op", "scene" }, { "i", 1 } });
+    r.tapSwitch (1);
+    CHECK (said == "BACK TO SAVED" && st()["edited"] == false && std::abs (val ("tape", 1) - was) < 1e-6, "tapping the scene you're on goes back to the saved preset");
+    r.message ({ { "op", "undo" } });
+    CHECK (std::abs (val ("tape", 1) - mineV) < 1e-6 && st()["edited"] == true, "and undo brings yours back");
+    set ("tape", 2, 0.61f);
+    r.message ({ { "op", "save" } });
+    CHECK (st()["edited"] == false, "Save makes yours the saved one");
+    r.message ({ { "op", "undo" } });
+    CHECK (st()["edited"] == true, "undo past a Save is a change again");
+    r.message ({ { "op", "redo" } });
+    CHECK (st()["edited"] == false, "redo is back to what you saved");
+
+    // stomping all night is one step; 30 is the most
+    for (int i = 0; i < 40; ++i) { if (i % 2) set ("tape", 1, 0.1f + 0.01f * (float) i); else set ("tape", 0, 200.0f + 10.0f * (float) i); }
+    CHECK (st()["undo"] == 30, "thirty steps are kept");
+    r.message ({ { "op", "mode" }, { "m", 1 } });
+    const int at = st()["undoAt"];
+    r.message ({ { "op", "stomp" }, { "sw", 0 }, { "uid", "tape" } });
+    const int at1 = st()["undoAt"];
+    for (int i = 0; i < 9; ++i) r.tapSwitch (0);
+    CHECK (at1 == at + 1 && st()["undoAt"] == at1 + 1, "stomping a block on and off is one step");
+    r.message ({ { "op", "undo" }, { "to", at } });
+    CHECK (st()["undoAt"] == at, "undo can go back to where you were");
+
+    // no dropout when you flip: the same blocks carry on
+    set ("tape", 2, 0.2f);
+    const auto riff = chord (3.0f, 0.3f);
+    std::vector<float> all; float worst = 0;
+    for (int f = 0; f < 6; ++f) { const auto o = runRig (k, std::vector<float> (riff.begin() + 12000 * f, riff.begin() + 12000 * (f + 1))); all.insert (all.end(), o.begin(), o.end()); r.message ({ { "op", "hear" }, { "saved", f % 2 == 0 } }); }
+    int quiet = 0, run = 0; for (float x : all) { run = std::abs (x) < 1e-6f ? run + 1 : 0; quiet = std::max (quiet, run); worst = std::max (worst, std::abs (x)); }
+    CHECK (finite (all) && quiet < 64 && worst < 1.0f, "flipping Saved and Mine never gaps (%d samples at most)", quiet);
+
+    // trying captures: one step however many you try, and the ones you don't keep go
+    for (const char* n : { "one.nam", "two.nam", "three.nam", "other.nam" }) std::ofstream (dir / "caps" / n) << "{}";
+    const int before = st()["undoAt"];
+    for (const char* n : { "one.nam", "two.nam", "three.nam" }) r.message ({ { "op", "swap" }, { "uid", "amp" }, { "type", "nam" }, { "cap", n }, { "try", 7 } });
+    CHECK (st()["undoAt"] == before + 1, "trying three captures is one step");
+    r.message ({ { "op", "dropCaptures" }, { "files", { "one.nam", "two.nam", "three.nam", "../konsole.json" } } });
+    CHECK (! fs::exists (dir / "caps" / "one.nam") && ! fs::exists (dir / "caps" / "two.nam") && fs::exists (dir / "caps" / "three.nam") && fs::exists (dir / "caps" / "other.nam") && fs::exists (dir / "konsole.json"),
+           "the ones you passed on are cleared off, the one you're playing stays");
+    r.message ({ { "op", "undo" } });
+    { bool back = false; for (const auto& b : blocks()) if (b["uid"] == "amp") back = ! b.contains ("cap"); CHECK (back, "your old amp is back"); }
+    fs::remove_all (dir);
+}
+
+// --real <folder>: the starter presets through the real captures, level by level against the rest of the list
+static int realCaptures (const std::string& caps)
+{
+    using nlohmann::json;
+    const fs::path dir = fs::temp_directory_path() / "konsole_real";
+    fs::remove_all (dir); fs::create_directories (dir);
+    Konsole k; k.prepare (kSr, kBlock);
+    ks::kon::KonsoleRig r (k, dir.string(), caps);
+    r.load(); r.activate (true);
+    const auto st = json::parse (r.stateJson());
+    const auto riff = chord (3.0f, 0.3f);
+    for (size_t i = 0; i < st["presets"].size(); ++i)
+    {
+        r.message ({ { "op", "preset" }, { "i", (int) i } });
+        runRig (k, riff);
+        const auto s = json::parse (r.stateJson());
+        std::printf ("%-18s", s["name"].get<std::string>().c_str());
+        for (int sc = 0; sc < 4; ++sc)
+        {
+            r.message ({ { "op", "scene" }, { "i", sc }, { "glide", false } });
+            runRig (k, std::vector<float> ((size_t) (6 * kSr), 0.0f));
+            const auto o = runRig (k, riff);
+            std::printf ("  %s %.1f (pk %.2f)", s["scenes"][(size_t) sc].get<std::string>().c_str(), rmsDb (o, 24000), peakOf (o));
+        }
+        std::printf ("\n");
+        for (const auto& b : s["blocks"]) if (b["type"] == "nam") std::printf ("      %s: %s%s\n", b["uid"].get<std::string>().c_str(), b.value ("status", std::string()).c_str(), b.value ("withCab", false) ? " [has cab]" : "");
+    }
+    fs::remove_all (dir);
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
+    if (argc >= 3 && std::string (argv[1]) == "--real") return realCaptures (argv[2]);
+    if (argc >= 2 && std::string (argv[1]) == "--undo") { undoAndCompare(); std::printf ("%d checks, %d failures\n", checks, failures); return failures ? 1 : 0; }
     if (argc >= 2 && std::string (argv[1]) == "--captures") { swaps (argc > 2 ? argv[2] : nullptr); capturePresets (argc > 2 ? argv[2] : nullptr); std::printf ("%d checks, %d failures\n", checks, failures); return failures ? 1 : 0; }
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
     // the lines a real Keystone sends the phone going from Kaleidoscope to Konsole, for android/tests/phone_sim.js
@@ -955,6 +1108,7 @@ int main (int argc, char** argv)
     if (argc >= 4 && std::string (argv[1]) == "--render") return render (argv[2], argv[3], listeningRigs());
     const char* capture = argc > 1 ? argv[1] : nullptr;
     controller (capture);
+    undoAndCompare();
     blockPresetsCheck();
     everyBlock();
     drivesAndAliasing();

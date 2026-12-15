@@ -352,7 +352,7 @@ json KonsoleRig::factory()
         json p;
         p["name"] = "Chime and Climb"; p["bpm"] = 120; p["mode"] = 0; p["glide"] = 8; p["scene"] = 0;
         p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
-        p["blend"] = 0.05; p["in"] = 0; p["out"] = 0;
+        p["blend"] = 0.05; p["in"] = 0; p["out"] = 6;
         p["expr"] = { { "to", "blend" } };
         p["blocks"] = json::array ({
             blk ("hum", "hum", Pre), blk ("comp", "optical", Pre, { { "squeeze", 0.3f } }),
@@ -376,7 +376,7 @@ json KonsoleRig::factory()
         json p;
         p["name"] = "Orange Avalanche"; p["bpm"] = 84; p["mode"] = 0; p["glide"] = 4; p["scene"] = 0;
         p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
-        p["blend"] = 0.1; p["in"] = 0; p["out"] = 0;
+        p["blend"] = 0.1; p["in"] = 0; p["out"] = 8;
         p["expr"] = { { "to", "blend" } };
         p["blocks"] = json::array ({
             blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -62 } }),
@@ -399,7 +399,7 @@ json KonsoleRig::factory()
         json p;
         p["name"] = "Sunn Slab"; p["bpm"] = 66; p["mode"] = 0; p["glide"] = 1; p["scene"] = 0;
         p["split"] = { { "mode", 0 }, { "hz", 250 }, { "flip", false } };
-        p["blend"] = 0.6; p["in"] = 0; p["out"] = 0;
+        p["blend"] = 0.6; p["in"] = 0; p["out"] = 5;
         p["expr"] = { { "to", "blend" } };
         p["blocks"] = json::array ({
             blk ("hum", "hum", Pre), blk ("gate", "gate", Pre, { { "thresh", -52 }, { "release", 80 } }),
@@ -423,8 +423,10 @@ json KonsoleRig::factory()
 // ---------------------------------------------------------------------------------------
 KonsoleRig::KonsoleRig (Konsole& e, std::string data, std::string caps) : eng (e), dataDir (std::move (data)), capturesDir (std::move (caps)) {}
 
-json& KonsoleRig::preset() { return doc["presets"][(size_t) current]; }
-const json& KonsoleRig::preset() const { return doc["presets"][(size_t) current]; }
+json& KonsoleRig::mine() { return doc["presets"][(size_t) current]; }
+const json& KonsoleRig::mine() const { return doc["presets"][(size_t) current]; }
+json& KonsoleRig::preset() { return hearing ? heard : mine(); }
+const json& KonsoleRig::preset() const { return hearing ? heard : mine(); }
 
 void KonsoleRig::load()
 {
@@ -446,15 +448,28 @@ void KonsoleRig::load()
         }
         doc["factory"] = kFactoryVersion;
     }
+    // 0.7.14: these three were set by their stand-ins and came out low through the real captures. Only
+    // a preset whose Out you haven't touched moves
+    if (doc.value ("levels", 0) < 1)
+    {
+        const auto f = factory();
+        for (auto& q : doc["presets"])
+            for (const auto& fp : f["presets"])
+                if (q.value ("name", std::string()) == fp.value ("name", std::string()) && q.value ("out", 0.0) == 0.0
+                    && (q["name"] == "Chime and Climb" || q["name"] == "Orange Avalanche" || q["name"] == "Sunn Slab")) q["out"] = fp["out"];
+        doc["levels"] = 1;
+    }
     for (auto& q : doc["presets"]) if (! q.contains ("id") || ! q["id"].is_string()) q["id"] = newId();   // loops follow the id, not the name (0.7.3)
     interfaceDbu().store (doc.value ("interfaceDbu", 6.0f));
     current = std::clamp (doc.value ("current", 0), 0, (int) doc["presets"].size() - 1);
-    // the working copy, if it was being edited when Konsole last stopped
-    if (doc.contains ("working") && doc["working"].is_object() && doc.value ("workingOf", -1) == current)
-    {
-        preset() = doc["working"];
-        edited = true;
-    }
+    // before 0.7.14 edits went straight into the preset and "working" was a second copy of the
+    // same thing, so what's here is both yours and saved
+    if (doc.contains ("working") && doc["working"].is_object() && doc.value ("workingOf", -1) == current) mine() = doc["working"];
+    doc.erase ("working"); doc.erase ("workingOf");
+    if (! doc.contains ("saved") || ! doc["saved"].is_object()) doc["saved"] = json::object();
+    hearing = false;
+    past.clear(); future.clear(); lastKey.clear();
+    refreshEdited();
     scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
     applyPreset (false);
 }
@@ -478,12 +493,142 @@ void KonsoleRig::save() const
     fs::rename (tmp, p, ec);
 }
 
-void KonsoleRig::saveWorking()
+// ---------------------------------------------------------------------------------------
+// undo, redo and Saved or Mine (0.7.14)
+// ---------------------------------------------------------------------------------------
+json KonsoleRig::bare (json p) { p.erase ("scene"); p.erase ("mode"); return p; }
+
+void KonsoleRig::refreshEdited()
 {
-    doc["working"] = preset();
-    doc["workingOf"] = current;
-    save();
-    lastWorkSave = now();
+    auto& sv = doc["saved"];
+    const std::string id = mine().value ("id", std::string());
+    if (sv.contains (id) && bare (sv[id]) == bare (mine())) sv.erase (id);   // back where it was saved
+    edited = sv.contains (id);
+}
+
+void KonsoleRig::noteEdit (const json& before, const std::string& key, double window)
+{
+    if (bare (before) == bare (mine())) return;
+    auto& sv = doc["saved"];
+    const std::string id = mine().value ("id", std::string());
+    if (! sv.contains (id)) sv[id] = before;
+    const double t = now();
+    const bool joins = ! key.empty() && key == lastKey && ! past.empty() && (window < 0 || t - lastAt < window);
+    if (! joins)
+    {
+        past.push_back (before);
+        if (past.size() > kSteps) { past.erase (past.begin()); ++stepsGone; }
+    }
+    future.clear();
+    lastKey = key; lastAt = t;
+    dirty = true;
+    refreshEdited();
+}
+
+void KonsoleRig::leavePreset()
+{
+    if (hearing) { mine()["scene"] = scene; hearing = false; heard = json(); }
+    past.clear(); future.clear(); lastKey.clear();
+}
+
+void KonsoleRig::applyChange (const json& was)
+{
+    const auto& p = preset();
+    const auto& a = was["blocks"];
+    const auto& b = p["blocks"];
+    bool same = a.size() == b.size();
+    for (size_t i = 0; same && i < a.size(); ++i)
+        same = a[i]["uid"] == b[i]["uid"] && a[i]["type"] == b[i]["type"] && a[i].value ("sec", 0) == b[i].value ("sec", 0);
+    if (! same) { applyPreset (true); return; }
+    // the same pedals in the same places: nothing is rebuilt, so flipping between two versions never gaps
+    const auto r = specFor (scene);
+    for (size_t i = 0; i < b.size(); ++i)
+    {
+        const std::string uid = b[i]["uid"];
+        const auto* d = findDef (b[i]["type"]);
+        if (d == nullptr) continue;
+        for (const auto& bs : r.blocks)
+        {
+            if (bs.uid != uid) continue;
+            for (size_t k = 0; k < d->params.size() && k < (size_t) kMaxParams; ++k) eng.setValue (uid, (int) k, bs.v[k], 0.05f);
+            if (a[i].value ("mv", json::object()) != b[i].value ("mv", json::object()))
+                for (size_t k = 0; k < d->params.size() && k < (size_t) kMaxParams; ++k) eng.setMove (uid, (int) k, bs.moves[k]);
+            eng.setOn (uid, bs.on);
+        }
+    }
+    eng.setSplit (r.splitMode, r.splitHz, r.flipB);
+    eng.setBlend (r.blend, 0.05f);
+    eng.setExpression (r.exprBlend, r.exprUid, r.exprParam, r.exprLo, r.exprHi);
+    eng.setLevels (r.inputDb, r.outputDb);
+    if (was.value ("bpm", 120.0) != p.value ("bpm", 120.0)) eng.setTempo (p.value ("bpm", 120.0));
+    applyLoop();
+    if (up) loadCaptures();   // only a capture that changed is loaded
+}
+
+void KonsoleRig::stepBack (bool redo, int to)
+{
+    if (hearing) hearSaved (false);
+    auto& from = redo ? future : past;
+    auto& onto = redo ? past : future;
+    if (from.empty()) { if (toast) toast (redo ? "NOTHING TO REDO" : "NOTHING TO UNDO"); return; }
+    const json was = mine();
+    bool moved = false;
+    while (! from.empty() && (! moved || (! redo && to >= 0)))
+    {
+        if (! redo && to >= 0 && stepsGone + (int) past.size() <= to) break;
+        onto.push_back (mine());
+        mine() = from.back();
+        from.pop_back();
+        moved = true;
+    }
+    if (! moved) return;
+    mine()["scene"] = scene;
+    mine()["mode"] = was.value ("mode", 0);
+    auto& sv = doc["saved"];
+    const std::string id = mine().value ("id", std::string());
+    if (! sv.contains (id)) sv[id] = was;   // undone past a Save: what you saved is still the saved one
+    lastKey.clear();
+    dirty = true;
+    refreshEdited();
+    applyChange (was);
+    if (toast) toast (redo ? "REDO" : "UNDO");
+}
+
+void KonsoleRig::hearSaved (bool on)
+{
+    if (on == hearing) return;
+    if (on && ! edited) { if (toast) toast ("NOTHING CHANGED SINCE YOU SAVED"); return; }
+    const json was = preset();
+    const int mode = was.value ("mode", 0);
+    if (on) { heard = doc["saved"][mine().value ("id", std::string())]; hearing = true; }
+    else { hearing = false; heard = json(); }
+    preset()["scene"] = scene;
+    preset()["mode"] = mode;
+    applyChange (was);
+    if (toast) toast (on ? "SAVED" : "MINE");
+}
+
+// Captures sent only to try them, and not kept. The phone names files it has just sent itself; one
+// that any preset plays, in your version, the saved one or a step you could go back to, stays.
+void KonsoleRig::dropCaptures (const json& files)
+{
+    if (! files.is_array()) return;
+    std::set<std::string> used;
+    auto look = [&] (const json& p) { for (const auto& b : p["blocks"]) if (b.value ("type", std::string()) == "nam") used.insert (captureFor (b)); };
+    for (const auto& p : doc["presets"]) look (p);
+    for (const auto& p : doc["saved"]) look (p);
+    for (const auto& p : past) look (p);
+    for (const auto& p : future) look (p);
+    if (hearing) look (heard);
+    for (const auto& f : files)
+    {
+        if (! f.is_string()) continue;
+        const std::string n = f.get<std::string>();
+        const fs::path name (n);
+        if (n.empty() || used.count (n) || n.find_first_of ("/\\") != std::string::npos || name.extension() != ".nam") continue;
+        std::error_code ec;
+        fs::remove (fs::path (capturesDir) / name, ec);
+    }
 }
 
 void KonsoleRig::activate (bool on)
@@ -674,13 +819,15 @@ void KonsoleRig::tapSwitch (int sw)
     if (tapping) disarmTap();
     if (p.value ("mode", 0) == 0)
     {
-        if (sw == scene && edited)
+        if (sw == scene && edited && ! hearing)
         {
-            // the scene you're on, tapped again: back to the preset as saved
-            preset() = doc["presets"][(size_t) current];
-            if (doc.contains ("working")) { doc.erase ("working"); doc.erase ("workingOf"); }
-            edited = false;
-            applyPreset (true);
+            // the scene you're on, tapped again: back to the preset as saved (Undo brings yours back)
+            const json was = mine();
+            mine() = doc["saved"][was.value ("id", std::string())];
+            mine()["scene"] = scene;
+            mine()["mode"] = was.value ("mode", 0);
+            noteEdit (was);
+            applyChange (was);
             applyScene (sw, false);
             if (toast) toast ("BACK TO SAVED");
             save();
@@ -695,9 +842,10 @@ void KonsoleRig::tapSwitch (int sw)
         auto* b = findBlock (uid);
         if (b == nullptr) { if (toast) toast ("NOTHING ON " + std::string (1, (char) ('A' + sw))); return; }
         const bool on = ! onIn (*b, scene);
+        const json was = mine();
         p["scenes"][(size_t) scene]["on"][uid] = on;
         eng.setOn (uid, on);
-        edited = true;
+        if (! hearing) noteEdit (was, "stomp " + uid, -1);   // a night of stomping is one step, not thirty
         const auto* d = findDef ((*b)["type"]);
         if (toast) toast (upper (std::string (d ? d->name : "Block")) + (on ? " ON" : " OFF"));
     }
@@ -707,20 +855,19 @@ void KonsoleRig::toggleMode()
 {
     auto& p = preset();
     p["mode"] = (p.value ("mode", 0) + 1) % 3;   // Scenes, Stomp, Loop (0.7.3)
-    edited = true;
+    if (hearing) mine()["mode"] = p["mode"].get<int>();
+    dirty = true;
     if (toast) toast (p["mode"] == 0 ? "SCENES" : p["mode"] == 1 ? "STOMP" : "LOOP MODE");
 }
 
 void KonsoleRig::stepPreset (int dir)
 {
     const int n = (int) doc["presets"].size();
-    if (edited) saveWorking();   // the working copy is kept, nothing is lost
+    leavePreset();               // your version is kept, nothing is lost
     saveLoop (true);             // and the loop goes with the preset it was made in
     current = ((current + dir) % n + n) % n;
     doc["current"] = current;
-    edited = false;
-    if (doc.contains ("working")) { doc.erase ("working"); doc.erase ("workingOf"); }
-    preset() = doc["presets"][(size_t) current];
+    refreshEdited();
     scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
     applyPreset (true);
     applyScene (scene, false);
@@ -892,9 +1039,10 @@ void KonsoleRig::tap (double t)
         const double bpm = 60.0 * (double) (taps.size() - 1) / (taps.back() - taps.front());
         if (bpm > 30 && bpm < 300)
         {
+            const json was = mine();
             preset()["bpm"] = std::round (bpm * 10.0) / 10.0;
             eng.setTempo (bpm);
-            edited = true;
+            if (! hearing) noteEdit (was, "tap", 3.0);
             if (toast) toast (std::to_string ((int) std::lround (bpm)) + " BPM");
         }
     }
@@ -1021,7 +1169,7 @@ std::string KonsoleRig::stateJson() const
     json scenes = json::array();
     for (const auto& s : p["scenes"]) scenes.push_back (s.value ("name", std::string ("Scene")));
     return json { { "t", "konState" }, { "on", up }, { "preset", current }, { "presets", names }, { "name", p.value ("name", std::string()) },
-                  { "edited", edited }, { "mode", p.value ("mode", 0) }, { "scene", scene }, { "scenes", scenes },
+                  { "edited", edited }, { "undo", (int) past.size() }, { "redo", (int) future.size() }, { "undoAt", stepsGone + (int) past.size() }, { "hear", hearing }, { "mode", p.value ("mode", 0) }, { "scene", scene }, { "scenes", scenes },
                   { "glide", p.value ("glide", 4.0) }, { "bpm", p.value ("bpm", 120.0) }, { "tapping", tapping }, { "holding", holding },
                   { "split", p["split"] }, { "blend", p.value ("blend", 0.5) }, { "sceneBlend", p["scenes"][(size_t) scene]["blend"] },
                   { "expr", p["expr"] }, { "stomp", p["stomp"] }, { "in", p.value ("in", 0.0) }, { "out", p.value ("out", 0.0) },
@@ -1035,7 +1183,7 @@ std::string KonsoleRig::meterJson() const
 {
     auto* self = const_cast<KonsoleRig*> (this);
     self->learnCosts();
-    if (self->edited && now() - self->lastWorkSave > 3.0) self->saveWorking();
+    if (self->dirty && now() - self->lastWorkSave > 3.0) { self->save(); self->dirty = false; self->lastWorkSave = now(); }
     if (up) self->saveLoop (false);   // a new loop reaches the card within seconds
     const auto li = eng.loopInfo();
     json costs = json::object();
@@ -1081,11 +1229,50 @@ KonsoleRig::Floor KonsoleRig::floor() const
     return f;
 }
 
+// Everything the phone asks for comes through here, so every change is a step you can undo,
+// whichever page it was made on
 std::string KonsoleRig::message (const json& m)
 {
     const std::string op = m.value ("op", std::string());
+    if (op == "undo") { stepBack (false, m.value ("to", -1)); return stateJson(); }
+    if (op == "redo") { stepBack (true, -1); return stateJson(); }
+    if (op == "hear") { hearSaved (m.value ("saved", false)); return stateJson(); }
+    if (op == "dropCaptures") { dropCaptures (m.value ("files", json::array())); return stateJson(); }
+    if (op == "save" && hearing) { if (toast) toast ("TAP MINE FIRST, THEN SAVE"); return stateJson(); }
+    // these don't change the preset, look after themselves, or leave it for another one
+    static const std::set<std::string> plain { "state", "catalogue", "scene", "pedalParams", "pedalParam", "loop", "tap", "interface",
+                                               "preset", "newPreset", "copyPreset", "deletePreset", "save" };
+    if (plain.count (op)) return handle (m);
+
+    const json was = mine();
+    const bool listening = hearing;
+    const json before = preset();
+    auto reply = handle (m);
+    if (listening && bare (heard) == bare (before)) { mine()["mode"] = heard.value ("mode", 0); return reply; }
+    if (listening)
+    {
+        // a change made while you listen to Saved starts from Saved and is yours from there. What
+        // you had is one Undo away
+        mine() = heard;
+        hearing = false;
+        heard = json();
+        noteEdit (was);
+        return stateJson();
+    }
+    std::string key;
+    double window = 1.0;
+    if (op == "set") key = "set " + m.value ("uid", std::string()) + " " + std::to_string (m.value ("i", -1));
+    else if (op == "blend" || op == "split" || op == "tempo" || op == "levels") key = op;
+    else if (op == "swap" && m.contains ("try")) { key = "try " + m.value ("uid", std::string()) + " " + m["try"].dump(); window = -1; }   // a tone's models, tried one after another
+    noteEdit (was, key, window);
+    return op == "set" || op == "blend" ? reply : reply.empty() ? reply : stateJson();
+}
+
+std::string KonsoleRig::handle (const json& m)
+{
+    const std::string op = m.value ("op", std::string());
     auto& p = preset();
-    auto touched = [&] { edited = true; };
+    auto touched = [&] { dirty = true; };
     if (op == "state") return stateJson();
     if (op == "catalogue") return catalogueJson();
     if (op == "add")
@@ -1340,9 +1527,9 @@ std::string KonsoleRig::message (const json& m)
     if (op == "preset") { const int n = (int) doc["presets"].size(); stepPreset (((m.value ("i", 0) - current) % n + n) % n); return stateJson(); }
     if (op == "save")
     {
-        doc["presets"][(size_t) current] = p;
-        doc.erase ("working"); doc.erase ("workingOf");
+        doc["saved"].erase (p.value ("id", std::string()));
         edited = false;
+        lastKey.clear();
         save();
         if (toast) toast ("SAVED");
         return stateJson();
@@ -1361,13 +1548,12 @@ std::string KonsoleRig::message (const json& m)
         q["name"] = m.value ("name", std::string (op == "copyPreset" ? p.value ("name", std::string()) + " copy" : "New rig")).substr (0, 32);
         q["scene"] = 0;
         q["id"] = newId();
-        if (edited) saveWorking();
+        leavePreset();
         saveLoop (true);
         doc["presets"].push_back (q);
         current = (int) doc["presets"].size() - 1;
         doc["current"] = current;
-        doc.erase ("working"); doc.erase ("workingOf");
-        edited = false;
+        refreshEdited();
         scene = 0;
         applyPreset (true);
         loadLoop();
@@ -1379,11 +1565,12 @@ std::string KonsoleRig::message (const json& m)
     {
         if (doc["presets"].size() <= 1) { if (toast) toast ("KONSOLE NEEDS ONE PRESET"); return stateJson(); }
         { std::error_code ec; fs::remove (loopFile (doc["presets"][(size_t) current]), ec); }   // its loop goes with it
+        leavePreset();
+        doc["saved"].erase (mine().value ("id", std::string()));
         doc["presets"].erase (doc["presets"].begin() + current);
         current = std::min (current, (int) doc["presets"].size() - 1);
         doc["current"] = current;
-        doc.erase ("working"); doc.erase ("workingOf");
-        edited = false;
+        refreshEdited();
         scene = std::clamp (preset().value ("scene", 0), 0, kScenes - 1);
         applyPreset (true);
         loadLoop();

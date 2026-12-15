@@ -161,6 +161,49 @@ bool NamAmp::load (const std::string& path, std::string& error)
             measured.store ((float) (100.0 * sec / (blocks * (double) maxBlock / sr)));
             model->Reset (sr, maxBlock);
         }
+        // how loud it is the way you play it (0.7.14). The loudness in the file is for the capture's
+        // own test signal, far hotter than a guitar through the input calibration, so captures came
+        // out 10 dB and more under Konsole's own amps. Play it a chord at a guitar's level and again
+        // 12 dB softer: the first says how loud it is, the two together how hard it's driven. A
+        // driven amp sits a little above a clean one, as Konsole's own do.
+        {
+            const int len = (int) (0.8f * sr);
+            auto play = [&] (float level)
+            {
+                model->Reset (sr, maxBlock);
+                const double g = level * std::pow (10.0, inCal.load() / 20.0);
+                std::vector<NAM_SAMPLE> in ((size_t) maxBlock), out ((size_t) maxBlock);
+                NAM_SAMPLE* ins[] = { in.data() };
+                NAM_SAMPLE* outs[] = { out.data() };
+                static const double notes[] = { 110.0, 164.81, 220.0, 277.18, 329.63 };
+                double sum = 0, hp = 0, last = 0;
+                const double hpK = std::exp (-2.0 * 3.14159265358979 * 60.0 / sr);
+                int counted = 0;
+                for (int at = 0; at < len; at += maxBlock)
+                {
+                    for (int i = 0; i < maxBlock; ++i)
+                    {
+                        const double t = (double) (at + i) / sr;
+                        double x = 0;
+                        for (double f0 : notes)
+                            for (int h = 1; h <= 5; ++h) x += std::sin (2.0 * 3.14159265358979 * f0 * h * t) / (h * h) * std::exp (-t * (1.2 + 0.8 * h));
+                        in[(size_t) i] = (NAM_SAMPLE) (x * 0.25 * g);
+                    }
+                    model->process (ins, outs, maxBlock);
+                    for (int i = 0; i < maxBlock; ++i)
+                    {
+                        const double y = (double) out[(size_t) i];
+                        hp = hpK * (hp + y - last); last = y;   // a capture's own DC and rumble don't count
+                        if (at + i > (int) (0.1f * sr)) { sum += hp * hp; ++counted; }
+                    }
+                }
+                return 10.0 * std::log10 (sum / std::max (1, counted) + 1e-12);
+            };
+            const double loud = play (0.3f), soft = play (0.3f * 0.2512f);
+            const double driven = std::clamp (1.0 - (loud - soft) / 12.0, 0.0, 1.0);
+            if (std::isfinite (loud) && loud > -90.0) outCal.store ((float) std::clamp (-21.0 + 7.0 * driven - loud, -30.0, 40.0));
+            model->Reset (sr, maxBlock);
+        }
         // does it include a cab? the capture's own gear type, or its name
         bool withCab = false;
         {

@@ -128,7 +128,30 @@ private:
     int namLimit() const;
     void loadCaptures();
     void save() const;
-    void saveWorking();
+    // ---- undo, redo and Saved or Mine (0.7.14) ----
+    // doc["presets"] always holds your version. doc["saved"][id] is the preset as you last saved
+    // it, there only while the two differ, so edits and the saved version both outlive a restart.
+    // While you listen to Saved, preset() is a copy of it and yours waits untouched.
+    static constexpr size_t kSteps = 30;
+    std::vector<nlohmann::json> past, future;
+    int stepsGone = 0;                    // steps that fell off the far end, so undoAt only ever counts up
+    std::string lastKey;
+    double lastAt = 0;
+    bool hearing = false, dirty = false;
+    nlohmann::json heard;
+    std::string handle (const nlohmann::json& m);
+    nlohmann::json& mine();
+    const nlohmann::json& mine() const;
+    static nlohmann::json bare (nlohmann::json p);          // without the scene and mode you're on: those aren't edits
+    // before: your version as it was. key: changes with the same key join one step (a dial being
+    // turned) while they're within window seconds of each other; a negative window: always
+    void noteEdit (const nlohmann::json& before, const std::string& key = {}, double window = 1.0);
+    void refreshEdited();
+    void leavePreset();                                     // off this preset: its steps go, your version stays
+    void applyChange (const nlohmann::json& was);           // from was to preset(), touching only what differs
+    void stepBack (bool redo, int to);
+    void hearSaved (bool on);
+    void dropCaptures (const nlohmann::json& files);
     void learnCosts();
     static nlohmann::json factory();
     std::vector<std::string> captureFiles() const;
