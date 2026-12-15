@@ -1,6 +1,5 @@
 package uk.kevinkaye.keystone;
 
-import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
@@ -10,11 +9,17 @@ import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * Send files to Keystone (0.5.9): captures (.nam), spaces (.wav) and videos, picked on the
@@ -30,6 +35,7 @@ final class FileSender {
     private final Context ctx;
     private final Page page;
     private final Sender out;
+    private final BooleanSupplier linked;
     private final LinkedBlockingQueue<JSONObject> acks = new LinkedBlockingQueue<>();
     private final List<Item> queue = new ArrayList<>();
     private volatile boolean busy, stop;
@@ -38,7 +44,7 @@ final class FileSender {
         Uri uri; String name; long size; String state = "next"; int pct; String why = "";
     }
 
-    FileSender(Context ctx, Page page, Sender out) { this.ctx = ctx; this.page = page; this.out = out; }
+    FileSender(Context ctx, Page page, Sender out, BooleanSupplier linked) { this.ctx = ctx; this.page = page; this.out = out; this.linked = linked; }
 
     void onAck(JSONObject ack) { acks.offer(ack); }
 
@@ -49,33 +55,114 @@ final class FileSender {
         report();
     }
 
+    /**
+     * Files another app handed over (0.7.13): its permission to read them ends with it, so they're
+     * copied here first, then sent as soon as Keystone is linked.
+     */
+    void receive(List<Uri> uris) {
+        new Thread(() -> {
+            File dir = new File(ctx.getCacheDir(), "incoming");
+            File[] old = dir.listFiles();
+            if (!busy && old != null) for (File f : old) f.delete();
+            dir.mkdirs();
+            List<Uri> mine = new ArrayList<>();
+            for (Uri u : uris) {
+                Item it = describe(u);
+                if (it.size > 200L << 20) continue;   // captures and spaces; a video goes through Choose files
+                File f = new File(dir, plain(it.name));
+                try (InputStream in = ctx.getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(f)) {
+                    if (in == null) continue;
+                    copy(in, o, 200L << 20);
+                    mine.add(Uri.fromFile(f));
+                } catch (Exception ignored) { }
+            }
+            add(mine);
+        }, "receive-files").start();
+    }
+
+    // a file name with nothing in it Keystone would refuse
+    private static String plain(String name) {
+        String n = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\\\:*?\"<>|]", "-").replace("..", ".");
+        while (n.startsWith(".")) n = n.substring(1);
+        if (n.length() > 110) n = n.substring(0, 100) + n.substring(Math.max(100, n.length() - 4));
+        return n.isEmpty() ? "file" : n;
+    }
+
+    private static void copy(InputStream in, OutputStream out, long most) throws Exception {
+        byte[] b = new byte[65536];
+        long all = 0;
+        int n;
+        while ((n = in.read(b)) > 0) {
+            all += n;
+            if (all > most) throw new java.io.IOException("too big");
+            out.write(b, 0, n);
+        }
+    }
+
+    // TONE3000 packs come zipped: the captures inside, each as a file of its own
+    private List<Uri> unzip(Uri zip) {
+        List<Uri> got = new ArrayList<>();
+        File dir = new File(ctx.getCacheDir(), "incoming");
+        dir.mkdirs();
+        try (ZipInputStream z = new ZipInputStream(ctx.getContentResolver().openInputStream(zip))) {
+            ZipEntry e;
+            while ((e = z.getNextEntry()) != null && got.size() < 60) {
+                String n = e.getName();
+                if (e.isDirectory() || n.startsWith("__MACOSX") || !n.toLowerCase().endsWith(".nam")) continue;
+                File f = new File(dir, plain(n));
+                try (OutputStream o = new FileOutputStream(f)) { copy(z, o, 50L << 20); }
+                got.add(Uri.fromFile(f));
+            }
+        } catch (Exception ignored) { }
+        return got;
+    }
+
+    private Item describe(Uri u) {
+        Item it = new Item();
+        it.uri = u;
+        it.name = "file";
+        it.size = -1;
+        if ("file".equals(u.getScheme()) && u.getPath() != null) {
+            File f = new File(u.getPath());
+            it.name = f.getName();
+            it.size = f.length();
+            return it;
+        }
+        try (Cursor c = ctx.getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                if (!c.isNull(0)) it.name = c.getString(0);
+                if (!c.isNull(1)) it.size = c.getLong(1);
+            }
+        } catch (Exception ignored) { }
+        return it;
+    }
+
     // files the person picked: added to the list and sent one after another
     void add(List<Uri> uris) {
-        ContentResolver cr = ctx.getContentResolver();
-        synchronized (queue) {
+        new Thread(() -> {
+            List<Item> items = new ArrayList<>();
             for (Uri u : uris) {
-                Item it = new Item();
-                it.uri = u;
-                it.name = "file";
-                it.size = -1;
-                try (Cursor c = cr.query(u, new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }, null, null, null)) {
-                    if (c != null && c.moveToFirst()) {
-                        if (!c.isNull(0)) it.name = c.getString(0);
-                        if (!c.isNull(1)) it.size = c.getLong(1);
-                    }
-                } catch (Exception ignored) { }
-                queue.add(it);
+                Item it = describe(u);
+                if (!it.name.toLowerCase().endsWith(".zip")) { items.add(it); continue; }
+                List<Uri> inside = unzip(u);
+                for (Uri x : inside) items.add(describe(x));
+                if (inside.isEmpty()) { fail(it, "No captures in that zip"); items.add(it); }
             }
-        }
-        report();
-        if (!busy) start();
+            synchronized (queue) { queue.addAll(items); }
+            report();
+            begin();
+        }, "add-files").start();
     }
+
+    private synchronized void begin() { if (!busy) start(); }
 
     private void start() {
         busy = true;
         stop = false;
         new Thread(() -> {
             try {
+                // opened from the browser, the link may still be coming back: give it a minute
+                for (int i = 0; i < 120 && !stop && !linked.getAsBoolean(); i++) Thread.sleep(500);
                 while (!stop) {
                     Item it = null;
                     synchronized (queue) {
@@ -89,6 +176,7 @@ final class FileSender {
                     synchronized (queue) { for (Item q : queue) if (q.state.equals("next") || q.state.equals("sending")) { q.state = "stopped"; } }
                     try { out.send(new JSONObject().put("t", "file").put("op", "cancel").toString()); } catch (Exception ignored) { }
                 }
+            } catch (InterruptedException ignored) {
             } finally {
                 busy = false;
                 report();

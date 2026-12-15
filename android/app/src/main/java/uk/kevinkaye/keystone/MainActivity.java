@@ -87,7 +87,8 @@ public class MainActivity extends Activity {
 
         files = new FileSender(this,
                 json -> toPage("onFiles", json),
-                this::sendIfLinked);
+                this::sendIfLinked,
+                () -> linked);
 
         reports = new ReportFetcher(this,
                 json -> toPage("onReport", json),
@@ -137,6 +138,30 @@ public class MainActivity extends Activity {
             }
         });
         link.start();
+        if (saved == null) takeShared(getIntent());
+    }
+
+    // A capture opened with Keystone, or shared to it, from the browser or the Files app (0.7.13)
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        takeShared(i);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void takeShared(Intent i) {
+        if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        List<android.net.Uri> got = new ArrayList<>();
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) got.add(i.getData());
+        else if (Intent.ACTION_SEND.equals(i.getAction())) {
+            android.net.Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) got.add(u);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+            ArrayList<android.net.Uri> many = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null) for (android.net.Uri u : many) if (u != null) got.add(u);
+        }
+        if (!got.isEmpty()) files.receive(got);
     }
 
     // progress from the updater, Send files and Send report: KS.<fn>(json) on the page, if it has it
@@ -287,24 +312,19 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String roomStatus() { return room.statusJson(); }
 
-        // Keystone's own Wi-Fi: save it to this phone, so it joins by itself from then on
+        // Keystone's own Wi-Fi: the app joins it itself, as a local-only network, so Android
+        // never asks about internet and everything else keeps its connection (0.7.13)
         @JavascriptInterface
-        public void wifiAdd(String ssid, String pass) {
-            ui.post(() -> {
-                try {
-                    if (android.os.Build.VERSION.SDK_INT >= 30) {
-                        android.net.wifi.WifiNetworkSuggestion n = new android.net.wifi.WifiNetworkSuggestion.Builder()
-                                .setSsid(ssid).setWpa2Passphrase(pass).build();
-                        android.os.Bundle b = new android.os.Bundle();
-                        b.putParcelableArrayList(android.provider.Settings.EXTRA_WIFI_NETWORK_LIST, new ArrayList<>(java.util.Collections.singletonList(n)));
-                        startActivity(new android.content.Intent(android.provider.Settings.ACTION_WIFI_ADD_NETWORKS).putExtras(b));
-                    } else {
-                        startActivity(new android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
-                    }
-                } catch (Exception e) {
-                    startActivity(new android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
-                }
-            });
+        public void wifiAdd(String ssid, String pass) { link.pin(ssid, pass); }
+
+        @JavascriptInterface
+        public boolean wifiPinned() { return link.pinned(); }
+
+        // TONE3000, in the phone's own browser
+        @JavascriptInterface
+        public void openWeb(String url) {
+            if (url == null || !url.startsWith("https://")) return;
+            ui.post(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))); } catch (Exception ignored) { } });
         }
 
         // Update firmware and the phone app
@@ -315,7 +335,6 @@ public class MainActivity extends Activity {
                 android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
                 i.setType("*/*");
-                i.putExtra(android.content.Intent.EXTRA_MIME_TYPES, new String[] { "application/octet-stream", "audio/*", "video/*" });
                 i.putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, true);
                 try { startActivityForResult(i, PICK_FILES); } catch (Exception ignored) { }
             });

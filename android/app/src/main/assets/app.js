@@ -486,8 +486,9 @@ var KS = (function () {
       '<span style="font-size:15px;color:' + (up ? '#5DCAA5' : w.on ? '#F0997B' : '#B9B2A6') + '">' + esc(st) + '</span>' +
       '<div class="wifirow"><span class="lab">Network</span><b>' + esc(w.ssid) + '</b></div>' +
       '<div class="wifirow"><span class="lab">Password</span><b class="pw">' + esc(w.pass) + '</b></div>' +
-      (window.KeystoneNative && KeystoneNative.wifiAdd ? '<button type="button" class="wide go" data-act="wifiAdd">Save it on this phone</button>' : '') +
-      '<span class="small">Save it once and the phone joins by itself whenever the rig is on, with no hotspot. Android may say it has no internet: just ignore that, and don\'t tap Keep or Stay connected, or Android sends everything through Keystone and mobile data stops working. You stay connected either way.</span></section>';
+      (window.KeystoneNative && KeystoneNative.wifiAdd ? '<button type="button" class="wide go" data-act="wifiAdd">Join from this app</button>' : '') +
+      (window.KeystoneNative && KeystoneNative.wifiPinned && connected() ? '<span style="font-size:15px;color:' + (KeystoneNative.wifiPinned() ? '#5DCAA5">Joined by this app. The web works as normal.' : '#F0997B">Joined from your phone\'s settings, which can stop the web working.') + '</span>' : '') +
+      '<span class="small">Do this once. Tap Join from this app and allow it when Android asks, then open your phone\'s Wi-Fi settings, find ' + esc(w.ssid) + ' and forget it. From then on this app joins by itself when you open it with the rig on, and everything else on your phone keeps its internet.</span></section>';
   }
 
   // ---- Update firmware (the laptop or the Pi) and the phone app, from GitHub
@@ -690,6 +691,7 @@ var KS = (function () {
     var was = S.files;
     S.files = m;
     if (onRig()) queueRender(true);
+    if (S.konOn && window.KON) KON.onFiles(m);
     // the capture and space lists include anything new
     if (was && was.busy && !m.busy) send({ t: 'hello', client: 'android', v: 1 });
   }
@@ -2123,11 +2125,18 @@ var KS = (function () {
       // keep your place, up and down and along the grid, when Konsole redraws (0.7.7)
       var kkey = 'kon:' + (KON.viewKey ? KON.viewKey() : ''), ky = window.scrollY;
       var gw = document.getElementById('kGridWrap'), gx = gw ? gw.scrollLeft : 0;
+      var sw = document.getElementById('kStrip'), sx = sw ? sw.scrollLeft : 0;   // the editor's chain keeps its place too
       app.innerHTML = KON.render({ S: S, send: send, toast: toast, refresh: function () { render(true); } });
       if (kkey === lastScreenKey) {
         window.scrollTo(0, ky);
         var ng = document.getElementById('kGridWrap'); if (ng && gx) ng.scrollLeft = gx;
       } else window.scrollTo(0, 0);
+      var ns = document.getElementById('kStrip');
+      if (ns) {
+        ns.scrollLeft = sx;
+        var on = ns.querySelector('.sel');   // the block you're on is never off the edge
+        if (on) { var r = on.getBoundingClientRect(), w = ns.getBoundingClientRect(); if (r.left < w.left) ns.scrollLeft -= w.left - r.left + 8; else if (r.right > w.right) ns.scrollLeft += r.right - w.right + 8; }
+      }
       lastScreenKey = 'kon:' + (KON.viewKey ? KON.viewKey() : '');
       strip();
       return;

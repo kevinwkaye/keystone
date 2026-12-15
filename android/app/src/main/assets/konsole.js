@@ -9,7 +9,7 @@ var KON = (function () {
   var K = null;              // the last konState
   var CAT = null;            // block types by type
   var CATS = [];             // the catalogue in order
-  var view = 'grid', sel = null, pickSec = 1, pickAfter = '', pickCat = 'Mod', valSel = null, more = false, sheet = null;
+  var view = 'grid', sel = null, pickSec = 1, pickAfter = '', pickCat = 'Mod', valSel = null, sheet = null;
   var SECS = ['Before the split', 'Lane A', 'Lane B', 'After the blend'];
   var CATEGORIES = ['Dynamics', 'Drive', 'Amp', 'Cab', 'Mod', 'Filter', 'Pitch', 'Delay', 'Reverb', 'Weird', 'Kaleidoscope'];
   var PEDAL = null;   // a Kaleidoscope pedal's every control (0.7.4): { uid, params }
@@ -91,6 +91,7 @@ var KON = (function () {
   var COL = 'minmax(136px,1fr)';
   function grid() {
     var pre = sec(0), a = sec(1), b = sec(2), post = sec(3);
+    if (!hasLanes() && !twoLanes) return straight(pre, post);
     var laneCols = Math.max(a.length, b.length) + 1;
     var cols = ['22px'];
     pre.forEach(function () { cols.push(COL); });
@@ -117,6 +118,13 @@ var KON = (function () {
     h += addTile(3, post.length ? post[post.length - 1].uid : '', 'grid-row:1/3;grid-column:' + c + ';width:32px');
     return h + '</div></div>';
   }
+  // one straight path, unless the preset uses its lanes (0.7.13, Kevin): no split, no blend
+  var twoLanes = false;
+  function straight(pre, post) {
+    var all = pre.concat(post), last = all.length ? all[all.length - 1] : null;
+    return '<div class="k-gridwrap" id="kGridWrap"><div class="k-grid one" style="grid-template-columns:repeat(' + all.length + ',' + COL + ') 64px">' +
+      all.map(function (x) { return tile(x); }).join('') + addTile(last ? last.sec : 0, last ? last.uid : '') + '</div></div>';
+  }
   function blendNow() {
     var v = K.sceneBlend != null ? K.sceneBlend : K.blend;
     return Math.round(v * 100);
@@ -128,8 +136,9 @@ var KON = (function () {
     return '<section class="k-screen">' + header('Konsole', { id: 'leave', label: 'Keystone' },
         '<button type="button" class="flip k-preset" data-kgo="presets">' + esc((K.name || 'Preset').toUpperCase()) + (K.edited ? ' •' : '') + '</button><div class="k-pills">' + scenes + '</div>') +
       grid() +
-      '<footer class="k-foot"><button type="button" class="k-blend" data-kgo="split"><span class="label">Blend</span><span class="flip a">A ' + bl + '</span><span class="flip b">B ' + (100 - bl) + '</span></button>' +
-      '<span class="small k-hint">Tap a block to open it. The + tiles add one. The split and blend dots open Split and blend.</span>' +
+      '<footer class="k-foot">' + (hasLanes() || twoLanes ? '<button type="button" class="k-blend" data-kgo="split"><span class="label">Blend</span><span class="flip a">A ' + bl + '</span><span class="flip b">B ' + (100 - bl) + '</span></button>' : '') +
+      '<span class="small k-hint">Tap a block to open it, or + to add one.' + (hasLanes() ? ' The split and blend dots open Split and blend.' : '') + '</span>' +
+      (hasLanes() ? '' : '<button type="button" class="k-mini' + (twoLanes ? ' on' : '') + '" data-kact="lanes">' + (twoLanes ? 'One path' : 'Use two lanes') + '</button>') +
       '<button type="button" class="k-mini" data-kgo="play">Play</button>' +
       '<span class="k-lim"><b>' + lim.blocks + ' of ' + lim.maxBlocks + ' blocks</b><span class="small">NAM ' + lim.nam + ' of ' + lim.maxNam + '</span></span></footer></section>';
   }
@@ -156,103 +165,218 @@ var KON = (function () {
         'The figure on each block is what it adds to the Pi\'s load. Konsole keeps a third of the Pi spare.') + '</span></section>';
   }
 
-  // ---- a block ----
-  function paramTile(b, d, i) {
-    var p = d.params[i], v = b.v[i];
-    var own = b.sceneOwn && b.sceneOwn[i];
-    var moving = b.mv && b.mv[i];
-    var pedal = K.expr && K.expr.to === 'block' && K.expr.uid === b.uid && K.expr.i === i;
-    if (p.kind === 'flip')
-      return '<button type="button" class="k-fb' + (valSel && valSel.uid === b.uid && valSel.i === i ? ' sel' : '') + '" data-kval="' + i + '">' +
-        '<span class="flip' + (own ? ' own' : '') + '">' + esc(fmt(p, v)) + '</span><span class="k-fl">' + esc(p.label) + (moving ? ' ~' : '') + (pedal ? ' ⇅' : '') + '</span></button>';
-    if (p.kind === 'toggle')
-      return '<label class="k-sw">' + esc(p.label) + '<input type="checkbox" data-ktog="' + i + '"' + (v > 0.5 ? ' checked' : '') + '></label>';
-    var opts = (p.choices || '').split('|');
-    return '<div class="k-segrow"><span class="label">' + esc(p.label) + (own ? ' · this scene' : '') + '</span><div class="seg k-seg" style="grid-template-columns:repeat(' + opts.length + ',minmax(0,1fr))">' +
-      opts.map(function (o, k) { return '<button type="button" class="' + (Math.round(v) === k ? 'on' : '') + '" data-kchoice="' + i + '" data-v="' + k + '">' + esc(o) + '</button>'; }).join('') + '</div></div>';
+  // ---- the block editor (0.7.13) ----
+  // Your whole chain stays along the top. Tap a block and every control it has is a big dial
+  // underneath, with no More button. The arrows try the next pedal of its kind, its name lists
+  // them all, and holding a dial opens its movement.
+  var kn = null, holdTimer = null;       // the dial under your finger
+  var ARC = 160.2, RING = 213.7;
+  function hasLanes() { return sec(1).length > 0 || sec(2).length > 0; }
+  function shortName(b) {
+    var d = defOf(b); if (!d) return b.type.toUpperCase();
+    if (d.nam && b.cap) return capName(b.cap).toUpperCase();
+    return d.name.toUpperCase();
+  }
+  function capName(f) { return String(f).replace(/\.nam$/i, ''); }
+  function chip(b) {
+    var d = defOf(b);
+    return '<button type="button" class="k-ch' + (b.on ? '' : ' off') + (b.uid === sel ? ' sel' : '') + '" data-kblock="' + esc(b.uid) + '" aria-label="' + esc((d ? d.name : b.type) + (b.on ? ', on' : ', off')) + '">' +
+      '<span class="label">' + esc(d ? d.cat : '') + '</span><span class="flip"><span>' + esc(shortName(b)) + '</span></span></button>';
+  }
+  function strip() {
+    var row = function (s) { return sec(s).map(chip).join(''); };
+    if (!hasLanes()) return '<div class="k-strip" id="kStrip">' + row(0) + row(3) + '</div>';
+    return '<div class="k-strip lanes" id="kStrip">' + row(0) +
+      '<div class="k-lanes"><div class="k-lanerow"><b class="a">A</b>' + row(1) + '</div><div class="k-lanerow"><b class="b">B</b>' + row(2) + '</div></div>' + row(3) + '</div>';
+  }
+  // everything the arrows step through: the pedals of this kind, and for amps your captures too
+  function choices(b) {
+    var d = defOf(b), out = [];
+    CATS.filter(function (x) { return x.cat === d.cat; }).forEach(function (x) {
+      if (x.nam) {
+        (K.captures || []).forEach(function (f) { out.push({ type: x.type, cap: f, name: capName(f), from: 'Capture', mine: b.type === x.type && b.cap === f, off: b.type !== x.type && K.limits.nam >= K.limits.maxNam }); });
+        if (b.type === x.type && !b.cap) out.push({ type: x.type, name: b.status || x.name, from: '', mine: true });
+        return;
+      }
+      var inUse = x.type.indexOf('kal.') === 0 && x.type !== b.type && K.blocks.some(function (q) { return q.type === x.type; });
+      out.push({ type: x.type, name: x.name, from: x.from, mine: x.type === b.type, off: inUse || (x.type !== b.type && K.limits.planned - d.cost + x.cost > K.limits.budget) });
+    });
+    return out;
+  }
+  function swapTo(b, c) {
+    if (!c || c.mine) return;
+    if (c.off) { A.toast('NO ROOM FOR THAT ONE'); return; }
+    var m = { op: 'swap', uid: b.uid, type: c.type };
+    if (c.cap) { m.cap = c.cap; A.toast('LOADING'); }
+    valSel = null; sheet = null;
+    send(m);
+  }
+  function stepChoice(dir) {
+    var b = blockBy(sel), list = choices(b), at = 0;
+    list.forEach(function (c, i) { if (c.mine) at = i; });
+    for (var n = 1; n < list.length; n++) {
+      var c = list[((at + dir * n) % list.length + list.length) % list.length];
+      if (!c.off) { swapTo(b, c); return; }
+    }
+    A.toast('THAT\'S THE ONLY ONE');
+  }
+  function moving(b, i) { return b.mv && b.mv[i]; }
+  function works(b, i) { return K.expr && K.expr.to === 'block' && K.expr.uid === b.uid && K.expr.i === i; }
+  function knob(b, d, i) {
+    var p = d.params[i], v = b.v[i], x = Math.max(0, Math.min(1, toPos(p, v)));
+    var t = fmt(p, v);
+    return '<button type="button" class="k-knob" data-kknob="' + i + '" aria-label="' + esc(p.label + ', ' + t) + '">' +
+      '<span class="k-dialbox"><svg viewBox="0 0 82 82" aria-hidden="true"><circle cx="41" cy="41" r="34" fill="var(--btn)"/>' +
+      '<circle cx="41" cy="41" r="34" fill="none" stroke="#3A4352" stroke-width="7" stroke-linecap="round" stroke-dasharray="' + ARC + ' ' + RING + '" transform="rotate(135 41 41)"/>' +
+      '<circle class="k-arc" cx="41" cy="41" r="34" fill="none" stroke="' + (b.on ? 'var(--amber)' : '#7D8698') + '" stroke-width="7" stroke-linecap="round" stroke-dasharray="' + (x * ARC).toFixed(1) + ' ' + RING + '" transform="rotate(135 41 41)"' + (x < 0.004 ? ' opacity="0"' : '') + '/></svg>' +
+      '<b class="k-kv' + (t.length > 6 ? ' long' : '') + '">' + esc(t) + '</b></span><span class="k-kn">' + esc(p.label) + '</span>' +
+      (moving(b, i) ? '<svg class="k-mvmark" width="18" height="11" viewBox="0 0 16 10" role="img" aria-label="Moves by itself"><path d="M1 5 Q4 0 8 5 T15 5" fill="none" stroke="#6FA8FF" stroke-width="2" stroke-linecap="round"/></svg>' : '') +
+      (works(b, i) ? '<span class="k-tagp">PEDAL</span>' : b.sceneOwn && b.sceneOwn[i] ? '<span class="k-tagp">SCENE</span>' : '') + '</button>';
+  }
+  function scenePills() {
+    return '<div class="k-pills">' + K.scenes.map(function (n, i) { return '<button type="button" class="pill k-pill ' + (i === K.scene ? 'on' : '') + '" data-kscene="' + i + '">' + esc(n) + '</button>'; }).join('') + '</div>';
   }
   function blockScreen() {
     var b = blockBy(sel), d = defOf(b);
     if (!b || !d) { view = 'grid'; return gridScreen(); }
-    var main = [], rest = [];
-    d.params.forEach(function (p, i) { (p.main ? main : rest).push(i); });
-    var flips = function (list) { return list.filter(function (i) { return d.params[i].kind === 'flip'; }); };
-    var others = function (list) { return list.filter(function (i) { return d.params[i].kind !== 'flip'; }); };
-    var mf = flips(main), mo = others(main);
-    var h = '<section class="k-screen">' + header(d.name, { id: 'grid', label: 'Grid' },
-      '<span class="k-chip ' + (b.sec === 2 ? 'b' : 'a') + '">' + esc(SECS[b.sec].toUpperCase() + ' · ' + d.cat.toUpperCase()) + '</span>' +
-      '<button type="button" class="k-on ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>' +
-      '<button type="button" class="k-mini danger' + (removeArm === b.uid ? ' armed' : '') + '" data-kact="remove">' +
-        (removeArm === b.uid ? 'Tap again to ' + (d.cat === 'Kaleidoscope' ? 'unload' : 'remove') : d.cat === 'Kaleidoscope' ? 'Unload pedal' : 'Remove') + '</button>');
-    h += '<div class="k-blockbody"><div class="k-col">';
-    if (d.cat === 'Kaleidoscope') {
-      h += '<div class="card k-card2"><span class="label">Kaleidoscope pedal · ' + esc(d.from) + '</span>' +
-        '<span class="small">' + (b.status ? esc(b.status) : 'Its main controls are here, and scenes, movement and the pedal work on them. Everything else it has is under All controls, kept with the pedal.') + '</span>' +
-        '<button type="button" class="k-mini" data-kact="pedalAll">All controls</button></div>';
-    }
-    if (d.presets && d.presets.length) {
-      h += '<div class="card k-card2"><span class="label">Starting points</span><div class="k-caps">' +
-        d.presets.map(function (n, k) { return '<button type="button" class="k-capbtn' + (b.bp === n ? ' on' : '') + '" data-kbp="' + k + '">' + esc(n) + '</button>'; }).join('') +
-        '</div>' + (b.bp ? '' : '<span class="small">Your own settings. Pick one to start again from it.</span>') + '</div>';
-    }
-    if (d.nam) {
-      var caps = K.captures || [];
-      h += '<div class="card k-card2"><span class="label">Capture</span><span class="flip k-capname">' + esc((b.status || 'No capture').toUpperCase()) + '</span>' +
-        '<span class="small">' + (b.withCab ? 'Includes its own cab, so the cab after it is off.' : 'Hit at the level it was captured at, loudness matched.') + '</span>' +
-        '<div class="k-caps">' + (caps.length ? caps.map(function (f) { return '<button type="button" class="k-capbtn' + (b.cap === f ? ' on' : '') + '" data-kcap="' + esc(f) + '">' + esc(f.replace(/\.nam$/, '')) + '</button>'; }).join('') :
-          '<span class="small">No captures yet. Send .nam files from Rig, Files.</span>') + '</div></div>';
-    }
-    mo.forEach(function (i) { h += '<div class="card k-card2">' + paramTile(b, d, i) + '</div>'; });
-    h += '<div class="card k-card2"><span class="label">Footswitch in Stomp mode</span><div class="seg k-seg" style="grid-template-columns:repeat(5,minmax(0,1fr))">' +
+    var list = choices(b), at = 0;
+    list.forEach(function (c, i) { if (c.mine) at = i; });
+    var from = d.nam ? (b.cap ? (b.withCab ? 'Has its own speaker, so the Cab block steps aside.' : 'No speaker in this one, so it wants a Cab block after it.') : 'Tap the name to add one.') : d.from;
+    var right;
+    if (sheet && sheet.kind === 'names') right = namesPanel(b, d, list);
+    else if (sheet && sheet.kind === 'options') right = optionsPanel(b, d);
+    else if (sheet) right = movePanel(b, d);
+    else right = '<div class="k-knobs" style="grid-template-columns:repeat(' + (d.params.length > 10 ? 6 : 5) + ',minmax(0,1fr))">' + d.params.map(function (p, i) { return knob(b, d, i); }).join('') + '</div>';
+    return '<section class="k-screen k-ed">' +
+      '<header class="k-top"><button type="button" class="back" data-kgo="grid">‹ Done</button>' +
+      '<button type="button" class="flip k-preset" data-kgo="presets">' + esc((K.name || 'Preset').toUpperCase()) + (K.edited ? ' •' : '') + '</button>' +
+      (K.edited ? '<button type="button" class="k-mini" data-kact="save">Save</button>' : '') + '<span class="k-spacer"></span>' + scenePills() + '</header>' +
+      strip() +
+      '<div class="k-edbody"><div class="k-side"><div class="k-siderow"><span class="label">' + esc(d.cat) + '</span><span class="label">' + (at + 1) + ' of ' + Math.max(1, list.length) + '</span></div>' +
+      '<div class="k-swap"><button type="button" class="k-arr" data-kstep="-1" aria-label="Previous of this kind"><svg width="14" height="20" viewBox="0 0 14 20" aria-hidden="true"><path d="M11 2 L3 10 L11 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+      '<button type="button" class="flip k-edname" data-ksheet="names" aria-label="' + esc(shortName(b) + '. See them all') + '"><span>' + esc(d.nam && !b.cap ? (b.status || 'No capture').toUpperCase() : shortName(b)) + '</span></button>' +
+      '<button type="button" class="k-arr" data-kstep="1" aria-label="Next of this kind"><svg width="14" height="20" viewBox="0 0 14 20" aria-hidden="true"><path d="M3 2 L11 10 L3 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' +
+      '<span class="k-edfrom">' + esc(from) + '</span>' +
+      '<button type="button" class="k-wide ' + (b.on ? 'on' : '') + '" data-kact="onoff">' + (b.on ? 'ON' : 'OFF') + '</button>' +
+      '<div class="k-siderow">' + (d.presets && d.presets.length ? '<button type="button" class="k-wide" data-kact="nextStart" aria-label="Next starting point">' + esc(b.bp || 'Starting points') + ' ›</button>' : '') +
+      '<button type="button" class="k-wide k-opt' + (sheet && sheet.kind === 'options' ? ' on' : '') + '" data-ksheet="options" aria-label="Options for this block">···</button></div></div>' + right + '</div></section>';
+  }
+  // the name tile: everything of this kind, and where captures come in
+  function namesPanel(b, d, list) {
+    var amp = d.cat === 'Amp';
+    return '<div class="k-panel"><div class="k-siderow"><b>' + (amp ? 'Amps and captures' : esc(d.cat)) + '</b><button type="button" class="k-mini" data-kact="sheetDone">Close</button></div>' +
+      (amp ? '<div class="k-addcap">' + (window.KeystoneNative && KeystoneNative.filesPick ? '<button type="button" class="k-mini on" data-kact="capAdd">Add from this phone</button>' : '') +
+        (window.KeystoneNative && KeystoneNative.openWeb ? '<button type="button" class="k-mini" data-kact="capWeb">Open TONE3000</button>' : '') +
+        '<span class="small">Download a capture, then tap it and choose Keystone. Zips are fine.</span></div>' + capProgress() : '') +
+      '<div class="k-names">' + list.map(function (c, i) {
+        return '<button type="button" class="k-nm' + (c.mine ? ' on' : '') + (c.off ? ' off' : '') + '" data-kname="' + i + '"><b>' + esc(c.name) + '</b><span>' + esc(c.from) + '</span></button>'; }).join('') + '</div></div>';
+  }
+  function capProgress() {
+    var f = A.S.files, live = f && f.files ? f.files.filter(function (x) { return /\.(nam|zip)$/i.test(x.name) && x.state !== 'sent'; }) : [];
+    return live.map(function (x) { return '<span class="small">' + esc(capName(x.name)) + ': ' + (x.state === 'failed' ? esc(x.why) : x.state === 'sending' ? x.pct + '%' : esc(x.state === 'next' ? 'waiting' : x.state)) + '</span>'; }).join('');
+  }
+  function optionsPanel(b, d) {
+    var armed = removeArm === b.uid, kal = d.cat === 'Kaleidoscope';
+    return '<div class="k-panel"><div class="k-siderow"><b>' + esc(d.name) + '</b><button type="button" class="k-mini" data-kact="sheetDone">Close</button></div>' +
+      '<div class="k-optrow"><span class="label">Footswitch in Stomp</span><div class="seg k-seg" style="grid-template-columns:repeat(5,minmax(0,1fr))">' +
       ['None', 'A', 'B', 'C', 'D'].map(function (l, k) {
         var mine = k === 0 ? K.stomp.indexOf(b.uid) < 0 : K.stomp[k - 1] === b.uid;
         return '<button type="button" class="' + (mine ? 'on' : '') + '" data-kstomp="' + (k - 1) + '">' + l + '</button>';
-      }).join('') + '</div></div>';
-    h += '</div><div class="k-col wide"><div class="card k-card2"><span class="label">' + (d.tail ? 'Sound' : 'Tone') + '</span><div class="k-fbs" style="grid-template-columns:repeat(' + Math.max(3, Math.min(6, mf.length)) + ',minmax(0,1fr))">' +
-      mf.map(function (i) { return paramTile(b, d, i); }).join('') + '</div></div>';
-    if (rest.length) {
-      h += '<button type="button" class="k-more" data-kact="more">' + (more ? 'Less' : 'More (' + rest.length + ')') + '</button>';
-      if (more) {
-        var rf = flips(rest), ro = others(rest);
-        if (rf.length) h += '<div class="card k-card2"><div class="k-fbs" style="grid-template-columns:repeat(' + Math.max(3, Math.min(6, rf.length)) + ',minmax(0,1fr))">' + rf.map(function (i) { return paramTile(b, d, i); }).join('') + '</div></div>';
-        ro.forEach(function (i) { h += '<div class="card k-card2">' + paramTile(b, d, i) + '</div>'; });
-      }
-    }
-    if (valSel && valSel.uid === b.uid) h += valueEditor(b, d, valSel.i);
-    h += '<div class="k-actions"><span class="label">Move to</span>' + [0, 1, 2, 3].map(function (s) { return '<button type="button" class="k-mini' + (b.sec === s ? ' on' : '') + '" data-kmovesec="' + s + '">' + ['Before', 'Lane A', 'Lane B', 'After'][s] + '</button>'; }).join('') +
-      '<button type="button" class="k-mini" data-kact="left">◀</button><button type="button" class="k-mini" data-kact="right">▶</button></div>';
-    h += '<span class="small">' + esc(d.from) + '. Tap a number to change it.</span>';
-    return h + '</div></div></section>';
+      }).join('') + '</div></div>' +
+      '<div class="k-optrow"><span class="label">Where it sits</span><div class="k-siderow"><button type="button" class="k-mini" data-kact="left">◀ Earlier</button><button type="button" class="k-mini" data-kact="right">Later ▶</button>' +
+      (hasLanes() ? [0, 1, 2, 3].map(function (s) { return '<button type="button" class="k-mini' + (b.sec === s ? ' on' : '') + '" data-kmovesec="' + s + '">' + ['Before', 'Lane A', 'Lane B', 'After'][s] + '</button>'; }).join('') : '') + '</div></div>' +
+      '<div class="k-siderow" style="justify-content:flex-start">' + (kal ? '<button type="button" class="k-mini" data-kact="pedalAll">All controls</button>' : '') +
+      '<button type="button" class="k-mini danger' + (armed ? ' armed' : '') + '" data-kact="remove">' + (armed ? 'Tap again to ' + (kal ? 'unload' : 'remove') : kal ? 'Unload pedal' : 'Remove') + '</button></div></div>';
   }
-  function valueEditor(b, d, i) {
-    var p = d.params[i], v = b.v[i];
-    var own = b.sceneOwn && b.sceneOwn[i];
-    var pedal = K.expr && K.expr.to === 'block' && K.expr.uid === b.uid && K.expr.i === i;
-    var mv = b.mv && b.mv[i];
-    return '<div class="card k-card2 k-editor"><div class="k-edrow"><span class="label">' + esc(p.label) + '</span><b class="k-edval" id="kEdVal">' + esc(fmt(p, v)) + '</b></div>' +
-      '<input type="range" min="0" max="1000" value="' + Math.round(toPos(p, v) * 1000) + '" data-krange="' + i + '" aria-label="' + esc(p.label) + '">' +
-      '<div class="k-edrow"><label class="k-sw small">This scene only<input type="checkbox" data-kown="' + i + '"' + (own ? ' checked' : '') + '></label>' +
-      '<button type="button" class="k-mini' + (pedal ? ' on' : '') + '" data-kpedal="' + i + '">' + (pedal ? 'Pedal works this' : 'Give it to the pedal') + '</button>' +
-      '<button type="button" class="k-mini' + (mv ? ' on' : '') + '" data-kmotion="' + i + '">' + (mv ? ['', 'Ramp', 'Wave', 'Your playing'][mv.k] : 'Movement') + '</button>' +
-      '<button type="button" class="k-mini" data-kact="valDone">Done</button></div></div>';
-  }
-  function motionSheet() {
-    var b = blockBy(sel), d = defOf(b);
-    if (!b || !d || sheet == null) return '';
-    var i = sheet.i, p = d.params[i], m = sheet.m;
-    var kinds = ['Off', 'Ramp', 'Wave', 'Your playing'];
-    var h = '<div class="k-sheet"><div class="card k-card2"><div class="k-edrow"><span class="label">Movement on ' + esc(d.name + ' · ' + p.label) + '</span><button type="button" class="k-mini" data-kact="motionDone">Done</button></div>' +
-      '<div class="seg k-seg" style="grid-template-columns:repeat(4,minmax(0,1fr))">' + kinds.map(function (k, n) { return '<button type="button" class="' + (m.k === n ? 'on' : '') + '" data-kmk="' + n + '">' + k + '</button>'; }).join('') + '</div>';
+  // hold a dial: how it moves, and what else works it
+  function movePanel(b, d) {
+    var i = sheet.i, p = d.params[i], m = sheet.m, own = b.sceneOwn && b.sceneOwn[i], ped = works(b, i);
+    var hints = ['It stays where you set it.', 'Goes from one value to the other in time with the song.', 'Sways between the two in time with the song.', 'Follows how hard you pick.'];
+    var seg = function (names, key, cur) { return '<div class="seg k-seg" style="grid-template-columns:repeat(' + names.length + ',minmax(0,1fr))">' + names.map(function (s, n) { return '<button type="button" class="' + (cur === n ? 'on' : '') + '" data-' + key + '="' + n + '">' + s + '</button>'; }).join('') + '</div>'; };
+    var h = '<div class="k-panel move"><div class="k-siderow"><b>How ' + esc(p.label) + ' moves</b><button type="button" class="k-mini on" data-kact="motionDone">Done</button></div>' +
+      seg(['Still', 'Ramp', 'Wave', 'Your playing'], 'kmk', m.k) + '<span class="small">' + hints[m.k] + '</span>';
     if (m.k > 0) {
-      h += '<div class="k-edrow"><span class="small">' + (m.k === 3 ? 'Soft' : m.k === 2 ? 'Low' : 'From') + ' ' + esc(fmt(p, m.a)) + '</span><input type="range" min="0" max="1000" value="' + Math.round(toPos(p, m.a) * 1000) + '" data-kmr="a"></div>' +
-        '<div class="k-edrow"><span class="small">' + (m.k === 3 ? 'Dug in' : m.k === 2 ? 'High' : 'To') + ' ' + esc(fmt(p, m.b)) + '</span><input type="range" min="0" max="1000" value="' + Math.round(toPos(p, m.b) * 1000) + '" data-kmr="b"></div>';
+      var ends = m.k === 3 ? ['Soft', 'Hard'] : m.k === 2 ? ['Low', 'High'] : ['From', 'To'];
+      h += ['a', 'b'].map(function (e, n) { return '<div class="k-edrow nowrap"><span class="k-endl">' + ends[n] + ' <b id="kEnd' + e + '">' + esc(fmt(p, m[e])) + '</b></span><input type="range" min="0" max="1000" value="' + Math.round(toPos(p, m[e]) * 1000) + '" data-kmr="' + e + '" aria-label="' + ends[n] + '"></div>'; }).join('');
       if (m.k !== 3) h += '<div class="seg k-seg" style="grid-template-columns:repeat(5,minmax(0,1fr))">' + [1, 2, 4, 8, 16].map(function (bars) { return '<button type="button" class="' + (m.bars === bars ? 'on' : '') + '" data-kmbars="' + bars + '">' + bars + (bars === 1 ? ' bar' : ' bars') + '</button>'; }).join('') + '</div>';
-      var shapes = m.k === 1 ? ['Straight', 'Swell', 'Late rush'] : m.k === 2 ? ['Sine', 'Triangle', 'Square', 'Lamp', 'Saw'] : null;
-      if (shapes) h += '<div class="seg k-seg" style="grid-template-columns:repeat(' + shapes.length + ',minmax(0,1fr))">' + shapes.map(function (s, n) { return '<button type="button" class="' + (m.shape === n ? 'on' : '') + '" data-kmshape="' + n + '">' + s + '</button>'; }).join('') + '</div>';
-      var modes = m.k === 1 ? ['Once a scene', 'Loop', 'There and back'] : m.k === 3 ? ['Every note', 'Smoothly', 'Slowly'] : null;
-      if (modes) h += '<div class="seg k-seg" style="grid-template-columns:repeat(3,minmax(0,1fr))">' + modes.map(function (s, n) { return '<button type="button" class="' + (m.mode === n ? 'on' : '') + '" data-kmmode="' + n + '">' + s + '</button>'; }).join('') + '</div>';
+      if (m.k === 1) h += seg(['Straight', 'Swell', 'Late rush'], 'kmshape', m.shape) + seg(['Once a scene', 'Loop', 'There and back'], 'kmmode', m.mode);
+      if (m.k === 2) h += seg(['Sine', 'Triangle', 'Square', 'Lamp', 'Saw'], 'kmshape', m.shape);
+      if (m.k === 3) h += seg(['Every note', 'Smoothly', 'Slowly'], 'kmmode', m.mode);
     }
-    return h + '</div></div>';
+    return h + '<div class="k-siderow k-also"><label class="k-sw small">This scene only<input type="checkbox" data-kown="' + i + '"' + (own ? ' checked' : '') + '></label>' +
+      '<button type="button" class="k-mini' + (ped ? ' on' : '') + '" data-kpedal="' + i + '">' + (ped ? 'Expression pedal works this' : 'Give it to the pedal') + '</button></div></div>';
+  }
+  function openMove(i) {
+    var b = blockBy(sel), p = defOf(b).params[i], cur = moving(b, i);
+    sheet = { kind: 'move', i: i, m: cur ? { k: cur.k, a: cur.a, b: cur.b, bars: cur.bars || 4, shape: cur.shape || 0, mode: cur.mode || 0 } : { k: 0, a: fromPos(p, 0.2), b: fromPos(p, 0.7), bars: 4, shape: 0, mode: 0 } };
+  }
+  // turning a dial: up and down, the whole range in about a third of the screen's height
+  function drawKnob(el, p, v) {
+    var x = Math.max(0, Math.min(1, toPos(p, v))), arc = el.querySelector('.k-arc'), val = el.querySelector('.k-kv'), t = fmt(p, v);
+    if (arc) { arc.setAttribute('stroke-dasharray', (x * ARC).toFixed(1) + ' ' + RING); arc.setAttribute('opacity', x < 0.004 ? '0' : '1'); }
+    if (val) { val.textContent = t; val.className = 'k-kv' + (t.length > 6 ? ' long' : ''); }
+    el.setAttribute('aria-label', p.label + ', ' + t);
+  }
+  function settle(p, v) { return p.kind === 'choice' || p.kind === 'toggle' ? Math.round(v) : v; }
+  function knobDown(e) {
+    if (kn || !A || !K || !A.S.konOn || view !== 'block') return;
+    var el = e.target.closest && e.target.closest('[data-kknob]'); if (!el) return;
+    var b = blockBy(sel), d = defOf(b); if (!d) return;
+    var i = +el.dataset.kknob, p = d.params[i];
+    kn = { el: el, id: e.pointerId, i: i, p: p, y: e.clientY, x0: e.clientX, at: toPos(p, b.v[i]), v: b.v[i], live: false };
+    A.S.dragging = true;   // state from the Pi mustn't redraw the dial from under your finger
+    if (el.setPointerCapture) try { el.setPointerCapture(e.pointerId); } catch (x) { }
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(function () {
+      if (!kn || kn.live) return;
+      var at = kn.i; kn = null; A.S.dragging = false;
+      if (navigator.vibrate) navigator.vibrate(15);
+      swallow = Date.now() + 600;
+      openMove(at); A.refresh();
+    }, 500);
+  }
+  var swallow = 0;   // the click that follows a hold, landing on the panel it opened
+  function knobMove(e) {
+    if (!kn || e.pointerId !== kn.id) return;
+    var dy = kn.y - e.clientY;
+    if (!kn.live && Math.abs(dy) < 6) { if (Math.abs(e.clientX - kn.x0) > 14) clearTimeout(holdTimer); return; }
+    if (!kn.live) { kn.live = true; kn.y = e.clientY; dy = 0; clearTimeout(holdTimer); }
+    var steps = kn.p.kind === 'choice' || kn.p.kind === 'toggle';
+    var v = settle(kn.p, fromPos(kn.p, kn.at + dy / (steps ? 110 : 170)));
+    if (v === kn.v) return;
+    kn.v = v;
+    setValue(sel, kn.i, v, false);
+    drawKnob(kn.el, kn.p, v);
+  }
+  function knobUp(e) {
+    if (!kn || (e.pointerId != null && e.pointerId !== kn.id)) return;
+    clearTimeout(holdTimer);
+    var k = kn; kn = null; A.S.dragging = false;
+    if (!k.live && e.type === 'pointerup' && (k.p.kind === 'choice' || k.p.kind === 'toggle')) {   // a tap steps a switch on
+      var v = Math.round(k.v) + 1; if (v > k.p.max) v = k.p.min;
+      setValue(sel, k.i, v, false); drawKnob(k.el, k.p, v);
+    }
+    var b = blockBy(sel); if (b && k.live) b.bp = '';
+    A.refresh();
+  }
+  document.addEventListener('pointerdown', knobDown);
+  document.addEventListener('pointermove', knobMove);
+  document.addEventListener('pointerup', knobUp);
+  document.addEventListener('pointercancel', knobUp);
+  document.addEventListener('contextmenu', function (e) { if (e.target.closest && e.target.closest('[data-kknob]')) e.preventDefault(); });
+
+  // captures added from the amp: once one lands, it goes on the amp you were looking at
+  var wantCap = null;
+  function onFiles(m) {
+    if (!A) return;
+    if (wantCap) {
+      var sent = (m.files || []).filter(function (x) { return x.state === 'sent' && /\.nam$/i.test(x.name); });
+      if (!m.busy && sent.length) {
+        var uid = wantCap, file = sent[sent.length - 1].name; wantCap = null;
+        if (blockBy(uid)) { send({ op: 'swap', uid: uid, type: 'nam', cap: file }); sheet = null; }
+      } else if (!m.busy && (m.files || []).some(function (x) { return x.state === 'failed'; })) wantCap = null;
+    }
+    if (view === 'block') A.refresh();
   }
 
   // ---- split and blend ----
@@ -438,13 +562,13 @@ var KON = (function () {
       case 'presets': h = presetsScreen(); break;
       default: h = gridScreen();
     }
-    if (sheet) h += motionSheet();
     return h;
   }
 
   function onState(m) {
+    if (K && K.preset !== m.preset) twoLanes = false;
     K = m;
-    if (sel && !blockBy(sel)) { sel = null; if (view === 'block') view = 'grid'; }
+    if (sel && !blockBy(sel)) { sel = null; sheet = null; if (view === 'block') view = 'grid'; }
   }
   function onPedal(m) { if (PEDAL && m.uid === PEDAL.uid) { PEDAL.params = m.params || []; if (view === 'pedal') A.refresh(); } }
   function onCatalogue(m) {
@@ -475,14 +599,19 @@ var KON = (function () {
   }
   function goView(v) {
     if (v === 'leave') { A.send({ t: 'rig', r: 0 }); return; }   // round to Keystone, never the rig under Konsole (0.7.7)
-    view = v; valSel = null; sheet = null; more = false;
+    view = v; valSel = null; sheet = null;
     A.refresh();
   }
 
   function click(t) {
     var d = t.dataset;
+    if (Date.now() < swallow && (d.kmk != null || d.kact || d.kblock || d.kmbars != null)) { swallow = 0; return true; }
+    if (d.kknob != null) return true;   // turned, tapped and held by the pointer, above
     if (d.kgo) { goView(d.kgo); return true; }
-    if (d.kblock) { sel = d.kblock; view = 'block'; valSel = null; more = false; A.refresh(); return true; }
+    if (d.kstep) { stepChoice(+d.kstep); return true; }
+    if (d.ksheet) { sheet = sheet && sheet.kind === d.ksheet ? null : { kind: d.ksheet }; A.refresh(); return true; }
+    if (d.kname != null) { var nb = blockBy(sel), nc = choices(nb)[+d.kname]; if (nc && nc.mine) { sheet = null; A.refresh(); } else swapTo(nb, nc); return true; }
+    if (d.kblock) { sel = d.kblock; view = 'block'; valSel = null; sheet = null; A.refresh(); return true; }
     if (d.kadd != null) { pickSec = +d.kadd; pickAfter = d.after || ''; view = 'picker'; A.refresh(); return true; }
     if (d.kcat) { pickCat = d.kcat; A.refresh(); return true; }
     if (d.kpick) { if (t.getAttribute('aria-disabled')) { A.toast('THAT WOULD OVERLOAD THE PI'); return true; } send({ op: 'add', type: d.kpick, sec: pickSec, after: pickAfter }); view = 'grid'; A.refresh(); return true; }
@@ -505,16 +634,12 @@ var KON = (function () {
       send({ op: 'loopSet', k: lk, v: nv }); if (K) { K.loop = K.loop || {}; K.loop[lk] = nv; } A.refresh(); return true;
     }
     if (d.kglide != null) { send({ op: 'glide', bars: +d.kglide }); return true; }
-    if (d.kval != null) { valSel = { uid: sel, i: +d.kval }; A.refresh(); return true; }
-    if (d.kchoice != null) { setValue(sel, +d.kchoice, +d.v, false); A.refresh(); return true; }
     if (d.kstomp != null) {
       var sw = +d.kstomp;
       if (sw < 0) { var at = K.stomp.indexOf(sel); if (at >= 0) send({ op: 'stomp', sw: at, uid: '' }); }
       else send({ op: 'stomp', sw: sw, uid: sel });
       return true;
     }
-    if (d.kbp !== undefined) { send({ op: 'blockPreset', uid: sel, i: +d.kbp }); return true; }
-    if (d.kcap) { send({ op: 'capture', uid: sel, file: d.kcap }); A.toast('LOADING'); return true; }
     if (d.kmovesec != null) { send({ op: 'move', uid: sel, sec: +d.kmovesec, at: 999 }); return true; }
     if (d.kpedal != null) {
       var bb = blockBy(sel), dd = defOf(bb), pi = +d.kpedal, pp = dd.params[pi];
@@ -522,12 +647,6 @@ var KON = (function () {
       if (mine) send({ op: 'expr', to: 'blend' });
       else send({ op: 'expr', to: 'block', uid: sel, i: pi, lo: 0, hi: 1 });
       return true;
-    }
-    if (d.kmotion != null) {
-      var mb = blockBy(sel), mi = +d.kmotion, md = defOf(mb).params[mi];
-      var cur = mb.mv && mb.mv[mi];
-      sheet = { i: mi, m: cur ? { k: cur.k, a: cur.a, b: cur.b, bars: cur.bars || 4, shape: cur.shape || 0, mode: cur.mode || 0 } : { k: 1, a: md.min + (md.max - md.min) * 0.2, b: md.min + (md.max - md.min) * 0.7, bars: 8, shape: 1, mode: 0 } };
-      A.refresh(); return true;
     }
     if (d.kmk != null) { sheet.m.k = +d.kmk; A.refresh(); return true; }
     if (d.kmbars != null) { sheet.m.bars = +d.kmbars; A.refresh(); return true; }
@@ -538,8 +657,13 @@ var KON = (function () {
     if (d.kact) {
       switch (d.kact) {
         case 'onoff': var ob = blockBy(sel); if (ob) { ob.on = !ob.on; send({ op: 'on', uid: sel, on: ob.on }); A.refresh(); } break;
-        case 'more': more = !more; A.refresh(); break;
-        case 'valDone': valSel = null; A.refresh(); break;
+        case 'lanes': twoLanes = !twoLanes; A.refresh(); break;
+        case 'sheetDone': sheet = null; A.refresh(); break;
+        case 'nextStart':
+          var sb = blockBy(sel), sd = defOf(sb), si = sd.presets.indexOf(sb.bp);
+          send({ op: 'blockPreset', uid: sel, i: (si + 1) % sd.presets.length }); break;
+        case 'capAdd': wantCap = sel; KeystoneNative.filesPick(); break;
+        case 'capWeb': wantCap = sel; KeystoneNative.openWeb('https://www.tone3000.com/search'); break;
         case 'remove':
           // tap twice, so a stray tap mid-song can't take a block out (0.7.7)
           if (removeArm !== sel) {
@@ -569,7 +693,6 @@ var KON = (function () {
       return true;
     }
     // checkboxes
-    if (d.ktog != null) { setValue(sel, +d.ktog, t.checked ? 1 : 0, false); return true; }
     if (d.kown != null) {
       var ib = blockBy(sel), ii = +d.kown;
       if (t.checked) send({ op: 'set', uid: sel, i: ii, v: ib.v[ii], sceneOnly: true });
@@ -585,12 +708,7 @@ var KON = (function () {
   document.addEventListener('input', function (e) {
     var t = e.target; if (!t || !t.dataset || !K) return;
     var d = t.dataset;
-    if (d.krange != null) {
-      var b = blockBy(sel), p = defOf(b).params[+d.krange];
-      var v = fromPos(p, +t.value / 1000);
-      setValue(sel, +d.krange, v, false);
-      var lab = document.getElementById('kEdVal'); if (lab) lab.textContent = fmt(p, v);
-    } else if (d.khz) {
+    if (d.khz) {
       var hz = 80 * Math.pow(2000 / 80, +t.value / 1000);
       K.split.hz = hz;
       send({ op: 'split', mode: K.split.mode || 0, hz: hz, flip: !!K.split.flip });
@@ -600,15 +718,16 @@ var KON = (function () {
       send({ op: 'blend', v: bl });
     } else if (d.kmr && sheet) {
       var mp = defOf(blockBy(sel)).params[sheet.i];
-      sheet.m[d.kmr] = fromPos(mp, +t.value / 1000);
+      sheet.m[d.kmr] = settle(mp, fromPos(mp, +t.value / 1000));
+      var lab = document.getElementById('kEnd' + d.kmr); if (lab) lab.textContent = fmt(mp, sheet.m[d.kmr]);
     }
   });
   document.addEventListener('change', function (e) {
     var t = e.target; if (!t || !t.dataset || !K) return;
     if (t.dataset.kscenename != null) send({ op: 'sceneName', i: +t.dataset.kscenename, name: t.value.trim() || 'Scene' });
-    if (t.dataset.krange != null || t.dataset.kmr || t.dataset.kblend || t.dataset.khz) A.refresh();
+    if (t.dataset.kmr || t.dataset.kblend || t.dataset.khz) A.refresh();
   });
   window.addEventListener('resize', function () { if (A && A.S.konOn) A.refresh(); });
 
-  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, meters: meters, viewKey: function () { return view + ':' + (view === 'block' || view === 'pedal' ? sel || '' : ''); }, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; } };
+  return { render: render, click: click, back: back, onState: onState, onCatalogue: onCatalogue, onPedal: onPedal, onFiles: onFiles, meters: meters, viewKey: function () { return view + ':' + (view === 'block' || view === 'pedal' ? sel || '' : ''); }, reset: function () { view = 'grid'; sel = null; valSel = null; sheet = null; twoLanes = false; wantCap = null; } };
 })();

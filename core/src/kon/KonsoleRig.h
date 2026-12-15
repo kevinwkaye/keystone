@@ -133,5 +133,6 @@ private:
     static nlohmann::json factory();
     std::vector<std::string> captureFiles() const;
     std::string captureFor (const nlohmann::json& block) const;
+    void cabFollows (const std::string& ampUid);
 };
 } // namespace ks::kon

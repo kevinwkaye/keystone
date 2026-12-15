@@ -2,7 +2,15 @@ package uk.kevinkaye.keystone;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.wifi.WifiManager;
+import android.net.wifi.WifiNetworkSpecifier;
+import android.os.Build;
 
 import org.json.JSONObject;
 
@@ -34,6 +42,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * Finding it, in order: the last address that worked; Keystone's UDP beacons and replies
  * to a "KEYSTONE?" probe on port 47800; and, if a network blocks broadcasts, a quick sweep
  * of every address on this phone's local networks for port 47801.
+ *
+ * Keystone's own Wi-Fi (written for 0.6.17, in from 0.7.13): the app joins it itself, by name,
+ * as a local-only network, the way the watch does. Android never asks "no internet, stay
+ * connected?" about a network an app asked for, and never sends the phone's internet through
+ * it, so mobile data and home Wi-Fi keep working. Everything the link sends is bound to it.
  */
 final class Link {
     interface Listener {
@@ -65,7 +78,97 @@ final class Link {
     void stop() {
         running = false;
         closeSocket();
+        releasePin();
         if (worker != null) worker.interrupt();
+    }
+
+    // ------------------------------------------------------------------ Keystone's own Wi-Fi
+    private volatile Network pinNet;                        // Keystone's Wi-Fi, joined by this app
+    private ConnectivityManager.NetworkCallback pinCallback;
+    private volatile boolean pinAsked;                      // asked already: no nagging while the rig is off
+    private volatile long pinAfter;                         // not before this (the rig restarting)
+
+    /** Rig's "Join from this app": keep the details and join now. */
+    void pin(String ssid, String pass) {
+        prefs().edit().putString("ssid", ssid).putString("pass", pass).apply();
+        pinAfter = 0;
+        pinAsked = false;
+        requestPin();
+    }
+
+    boolean pinned() { return pinNet != null; }
+
+    private synchronized void requestPin() {
+        if (Build.VERSION.SDK_INT < 29 || pinAsked || System.currentTimeMillis() < pinAfter) return;
+        String ssid = prefs().getString("ssid", null), pass = prefs().getString("pass", null);
+        if (ssid == null || ssid.isEmpty() || pass == null || pass.length() < 8) return;
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        pinAsked = true;
+        releasePin();
+        ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network n) {
+                if (pinCallback != this) return;
+                pinNet = n;
+                closeSocket();                  // a link over the phone's own join moves across to this one
+                Thread w = worker;
+                if (w != null) w.interrupt();   // look for Keystone on it straight away
+            }
+            @Override public void onLost(Network n) {
+                if (pinCallback != this) return;
+                pinNet = null;
+                closeSocket();
+                pinAfter = System.currentTimeMillis() + 45000;   // the rig restarting: try once more when it should be back
+                pinAsked = false;
+            }
+            @Override public void onUnavailable() { if (pinCallback == this) pinNet = null; }   // cancelled, or the rig isn't on
+        };
+        try {
+            NetworkRequest req = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .setNetworkSpecifier(new WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(pass).build())
+                    .build();
+            pinCallback = cb;
+            cm.requestNetwork(req, cb);
+        } catch (Exception e) {
+            pinCallback = null;
+        }
+    }
+
+    private synchronized void releasePin() {
+        ConnectivityManager.NetworkCallback cb = pinCallback;
+        pinCallback = null;
+        pinNet = null;
+        if (cb == null) return;
+        try { context.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(cb); } catch (Exception ignored) { }
+    }
+
+    private void bind(Socket s) {
+        Network n = pinNet;
+        if (n != null) try { n.bindSocket(s); } catch (Exception ignored) { }
+    }
+
+    private void bind(DatagramSocket s) {
+        Network n = pinNet;
+        if (n != null) try { n.bindSocket(s); } catch (Exception ignored) { }
+    }
+
+    /** On the app's own join the rig hands out the addresses: try it first. */
+    private String pinnedRig() {
+        Network n = pinNet;
+        if (n == null) return null;
+        try {
+            LinkProperties lp = context.getSystemService(ConnectivityManager.class).getLinkProperties(n);
+            if (lp == null) return null;
+            if (Build.VERSION.SDK_INT >= 30 && lp.getDhcpServerAddress() != null) return lp.getDhcpServerAddress().getHostAddress();
+            for (LinkAddress la : lp.getLinkAddresses()) {
+                if (!(la.getAddress() instanceof Inet4Address)) continue;
+                byte[] a = la.getAddress().getAddress();
+                return (a[0] & 0xff) + "." + (a[1] & 0xff) + "." + (a[2] & 0xff) + ".1";
+            }
+        } catch (Exception ignored) { }
+        return null;
     }
 
     void send(String line) {
@@ -115,12 +218,17 @@ final class Link {
                 if (target == null) listener.onStatus("searching", nets + " Nothing answered at " + manual + ".");
             }
             String last = prefs().getString("last", null);
+            if (target == null) {
+                String rig = pinnedRig();
+                if (rig != null) target = tryConnectable(rig, TCP_PORT, 700);
+            }
             if (target == null && last != null) target = tryConnectable(last, TCP_PORT, 700);
             // on Keystone's own Wi-Fi the rig is the network's gateway: try it straight away
             if (target == null) {
                 String gw = wifiGateway();
                 if (gw != null && !gw.equals(last)) target = tryConnectable(gw, TCP_PORT, 700);
             }
+            if (target == null && pinNet == null) requestPin();   // not on a network with it: join Keystone's by name
             if (target == null) target = discover(3000);
             if (target == null) {
                 listener.onStatus("searching", nets + " No reply to the broadcast call. Checking every address...");
@@ -140,6 +248,7 @@ final class Link {
     // ------------------------------------------------------------------ connection
     private void runConnection(InetSocketAddress target) {
         Socket s = new Socket();
+        bind(s);
         try {
             s.setTcpNoDelay(true);
             s.connect(target, 2000);
@@ -189,6 +298,7 @@ final class Link {
             } catch (Exception e) {
                 udp = new DatagramSocket();   // beacons may not arrive, but probe replies will
             }
+            bind(udp);
             udp.setBroadcast(true);
             udp.setSoTimeout(300);
             byte[] probe = "KEYSTONE?".getBytes(StandardCharsets.US_ASCII);
@@ -293,8 +403,9 @@ final class Link {
         return found.get();
     }
 
-    private static InetSocketAddress tryConnectable(String host, int port, int timeoutMs) {
+    private InetSocketAddress tryConnectable(String host, int port, int timeoutMs) {
         try (Socket s = new Socket()) {
+            bind(s);
             InetSocketAddress t = new InetSocketAddress(host, port);
             s.connect(t, timeoutMs);
             return t;

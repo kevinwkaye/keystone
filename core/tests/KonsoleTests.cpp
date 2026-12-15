@@ -773,6 +773,51 @@ static void leaveKonsole()
 
 // The presets voiced for TONE3000 captures (0.7.12): they join an existing list once, play a
 // stand-in until the capture arrives, pick it up by name when it does, and stay level
+// the editor's arrows (0.7.13): swap a block for another of its kind where it stands
+static void swaps (const char* capture)
+{
+    std::printf ("\nSwapping pedals\n");
+    using nlohmann::json;
+    const fs::path dir = fs::temp_directory_path() / "konsole_swaps";
+    fs::remove_all (dir); fs::create_directories (dir / "caps");
+    const bool have = capture && fs::exists (capture);
+    if (have) for (const char* f : { "Simp AM Clean.nam", "AC30-6 TB Nrm 2.nam", "Some amp 4x12 V30.nam" }) fs::copy_file (capture, dir / "caps" / f);
+    Konsole k; k.prepare (kSr, kBlock);
+    ks::kon::KonsoleRig r (k, dir.string(), (dir / "caps").string());
+    r.load(); r.activate (true);
+    auto st = json::parse (r.stateJson());
+    for (size_t i = 0; i < st["presets"].size(); ++i) if (st["presets"][i] == "Sunday Forecast") st = json::parse (r.message (json { { "op", "preset" }, { "i", (int) i } }));
+    auto at = [] (const json& s, const char* uid) { for (size_t i = 0; i < s["blocks"].size(); ++i) if (s["blocks"][i]["uid"] == uid) return (int) i; return -1; };
+    const int was = at (st, "tape");
+    const auto stomp = st["stomp"];
+    st = json::parse (r.message (json { { "op", "swap" }, { "uid", "tape" }, { "type", "digital" } }));
+    CHECK (at (st, "tape") == was && st["blocks"][(size_t) was]["type"] == "digital" && st["stomp"] == stomp, "a swapped delay keeps its place and its footswitch");
+    CHECK (st["blocks"][(size_t) was]["v"].size() == findDef ("digital")->params.size() && st["expr"]["to"] == "none", "with its own controls, and the pedal lets go of the old ones");
+    bool own = false; for (const auto& o : st["blocks"][(size_t) was]["sceneOwn"]) own = own || o.get<bool>();
+    CHECK (! own, "no scene keeps the old pedal's values");
+    const auto o = runRig (k, chord (1.0f, 0.3f));
+    CHECK (finite (o) && rmsDb (o, 24000) > -45, "and it plays");
+    st = json::parse (r.message (json { { "op", "swap" }, { "uid", "tape" }, { "type", "hall" } }));
+    CHECK (st["blocks"][(size_t) was]["type"] == "digital", "a delay can't be swapped for a reverb");
+    if (have)
+    {
+        const std::vector<float> quiet (4800, 0.0f);   // captures change hands on the audio thread
+        auto cabOn = [&] { runRig (k, quiet); return st["blocks"][(size_t) at (st, "cab")]["on"].get<bool>(); };
+        CHECK (cabOn(), "an amp-only capture keeps the cab");
+        for (const char* f : { "AC30-6 TB Nrm 2.nam", "Some amp 4x12 V30.nam" })
+        {
+            st = json::parse (r.message (json { { "op", "swap" }, { "uid", "amp" }, { "type", "nam" }, { "cap", f } }));
+            CHECK (! cabOn(), "the cab steps aside for %s", f);
+        }
+        st = json::parse (r.message (json { { "op", "swap" }, { "uid", "amp" }, { "type", "nam" }, { "cap", "Simp AM Clean.nam" } }));
+        CHECK (cabOn(), "and comes back for an amp-only one");
+        r.message (json { { "op", "swap" }, { "uid", "amp" }, { "type", "nam" }, { "cap", "AC30-6 TB Nrm 2.nam" } });
+        st = json::parse (r.message (json { { "op", "swap" }, { "uid", "amp" }, { "type", "amp" } }));
+        CHECK (cabOn() && st["blocks"][(size_t) at (st, "amp")]["type"] == "amp", "and for the Simple amp");
+    }
+    fs::remove_all (dir);
+}
+
 static void capturePresets (const char* capture)
 {
     std::printf ("\nPresets waiting for their amps\n");
@@ -859,7 +904,7 @@ static void capturePresets (const char* capture)
 
 int main (int argc, char** argv)
 {
-    if (argc >= 2 && std::string (argv[1]) == "--captures") { capturePresets (argc > 2 ? argv[2] : nullptr); std::printf ("%d checks, %d failures\n", checks, failures); return failures ? 1 : 0; }
+    if (argc >= 2 && std::string (argv[1]) == "--captures") { swaps (argc > 2 ? argv[2] : nullptr); capturePresets (argc > 2 ? argv[2] : nullptr); std::printf ("%d checks, %d failures\n", checks, failures); return failures ? 1 : 0; }
     if (argc >= 3 && std::string (argv[1]) == "--alias") { std::printf ("%.1f %.1f\n", aliasing (argv[2], 1109, 0.8f), aliasing (argv[2], 3301, 0.8f)); return 0; }
     // the lines a real Keystone sends the phone going from Kaleidoscope to Konsole, for android/tests/phone_sim.js
     if (argc >= 3 && std::string (argv[1]) == "--phone-lines")
@@ -878,6 +923,22 @@ int main (int argc, char** argv)
         dump();
         c.handleMessage (R"({"t":"kon","op":"catalogue"})", [&] (const std::string& r) { f << r << "\n"; });
         dump();
+        return 0;
+    }
+    // every starter preset as the phone gets it (with some captures on the card), for looking at the pages
+    if (argc >= 4 && std::string (argv[1]) == "--preset-states")
+    {
+        const fs::path dir = fs::temp_directory_path() / "konsole_states";
+        fs::remove_all (dir); fs::create_directories (dir / "caps");
+        for (const char* f : { "Simp AM Clean.nam", "Fender Deluxe Reverb (A2).nam", "Fig A2 OR120 Nrm LG 412.nam" }) fs::copy_file (argv[2], dir / "caps" / f);
+        Konsole k; k.prepare (kSr, kBlock);
+        ks::kon::KonsoleRig r (k, dir.string(), (dir / "caps").string());
+        r.load(); r.activate (true);
+        auto st = nlohmann::json::parse (r.stateJson());
+        nlohmann::json all;
+        for (size_t i = 0; i < st["presets"].size(); ++i) { r.message ({ { "op", "preset" }, { "i", (int) i } }); all[st["presets"][i].get<std::string>()] = nlohmann::json::parse (r.stateJson()); }
+        std::ofstream (argv[3]) << all.dump();
+        fs::remove_all (dir);
         return 0;
     }
     if (argc >= 2 && std::string (argv[1]) == "--catalogue")
@@ -900,6 +961,7 @@ int main (int argc, char** argv)
     grid();
     wholeRig();
     leaveKonsole();
+    swaps (capture);
     capturePresets (capture);
     std::printf ("\n%d checks, %d failed\n", checks, failures);
     std::ofstream ("bench-konsole.md") << "# Konsole bench\n\nCPU is the share of one core on the build machine at 48 kHz, 128-sample blocks.\n\n" << report;

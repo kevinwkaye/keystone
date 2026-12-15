@@ -75,6 +75,23 @@ std::set<std::string> words (const std::string& s)
     return w;
 }
 
+// Does this file already have a speaker in it? TONE3000's own files don't always say, so go by the
+// captures the presets know and by the cabs and mics people put in a name
+bool nameHasCab (const std::string& file)
+{
+    const auto w = words (file);
+    for (const auto* k : { &kSimplifier, &kDeluxe, &kAc30Clean, &kAc30Dirt, &kOr120, &kSunn })
+    {
+        bool all = true;
+        for (const auto* m : k->match) all = all && w.count (m) > 0;
+        if (all) return k->cab && w.count ("di") == 0 && w.count ("head") == 0;
+    }
+    if (w.count ("di") || w.count ("head") || w.count ("preamp")) return false;
+    for (const char* m : { "1x12", "2x12", "4x12", "1x10", "2x10", "4x10", "8x10", "112", "212", "410", "412", "810", "v30", "sm57", "r121", "md421", "combo" })
+        if (w.count (m)) return true;
+    return false;
+}
+
 std::string upper (std::string s) { for (auto& c : s) c = (char) std::toupper ((unsigned char) c); return s; }
 } // namespace
 
@@ -592,7 +609,34 @@ void KonsoleRig::loadCaptures()
         if (nb->file() == path) continue;
         std::string err;
         if (! nb->load (path, err)) { if (toast) toast (upper (err)); }
-        else if (wantsCab && ! b.contains ("cap")) nb->markCab();   // known to include one, whether the file says so or not
+        else if ((wantsCab && ! b.contains ("cap")) || nameHasCab (file.substr (0, file.size() - 4))) nb->markCab();   // known to include one, whether the file says so or not
+    }
+}
+
+// The cab after an amp, in the same lane, steps aside for a capture that has its own speaker and
+// comes back when you change to one that hasn't (only if it was us who switched it off)
+void KonsoleRig::cabFollows (const std::string& uid)
+{
+    auto& p = preset();
+    auto* nb = dynamic_cast<NamAmp*> (eng.block (uid));
+    const bool has = nb != nullptr && nb->hasCab();
+    const auto* b = findBlock (uid);
+    if (b == nullptr) return;
+    const int sec = b->value ("sec", 0);
+    bool after = false;
+    for (auto& o : p["blocks"])
+    {
+        if (o["uid"] == uid) { after = true; continue; }
+        if (! after || o.value ("sec", 0) != sec || o["type"] != "cab") continue;
+        const bool stoodAside = o.value ("aside", false);
+        if (has == stoodAside) return;
+        if (has && ! onIn (o, scene)) return;   // already off, and not by us
+        o["on"] = ! has;
+        if (has) o["aside"] = true; else o.erase ("aside");
+        for (auto& s : p["scenes"]) if (s.contains ("on")) s["on"].erase (o["uid"].get<std::string>());
+        eng.setOn (o["uid"], ! has);
+        if (toast) toast (has ? "CAB OFF: THE CAPTURE HAS ONE" : "CAB BACK ON");
+        return;
     }
 }
 
@@ -1257,24 +1301,40 @@ std::string KonsoleRig::message (const json& m)
             doc["wanted"][(*b)["want"].value ("id", std::string())] = (*b)["cap"];
         }
         loadCaptures();
-        // a capture with its own cab: the cab after it in the same lane switches off
-        if (auto* nb = dynamic_cast<NamAmp*> (eng.block (uid)); nb && nb->hasCab())
-        {
-            bool after = false;
-            for (auto& o : p["blocks"])
-            {
-                if (o["uid"] == uid) { after = true; continue; }
-                if (after && o.value ("sec", 0) == b->value ("sec", 0) && o["type"] == "cab")
-                {
-                    o["on"] = false;
-                    for (auto& s : p["scenes"]) if (s.contains ("on")) s["on"].erase (o["uid"].get<std::string>());
-                    eng.setOn (o["uid"], false);
-                    if (toast) toast ("CAB OFF: THE CAPTURE HAS ONE");
-                    break;
-                }
-            }
-        }
+        cabFollows (uid);
         touched();
+        return stateJson();
+    }
+    if (op == "swap")
+    {
+        // the editor's arrows (0.7.13): another pedal of the same kind in the same place, on the
+        // same footswitch. For an amp it can be a capture: cap names the file
+        const std::string uid = m.value ("uid", std::string());
+        const std::string type = m.value ("type", std::string());
+        auto* b = findBlock (uid);
+        const auto* d = findDef (type);
+        const auto* was = b ? findDef ((*b)["type"]) : nullptr;
+        if (d == nullptr || was == nullptr || d->category != was->category) return stateJson();
+        if (type != was->type)
+        {
+            if (d->nam && namCount() >= namLimit()) { if (toast) toast ("NAM SPOTS FULL"); return stateJson(); }
+            if (const auto* kp = findKalPedal (type))
+            {
+                if (! pedalInstalled (kp->id)) { if (toast) toast (upper (kp->name) + " ISN'T INSTALLED"); return stateJson(); }
+                for (const auto& q : p["blocks"]) if (q.value ("type", std::string()) == type) { if (toast) toast (upper (kp->name) + " IS ALREADY IN"); return stateJson(); }
+            }
+            if (plannedCost (type) - costOf (was->type) > kBudgetPct) { if (toast) toast ("THAT WOULD OVERLOAD THE PI"); return stateJson(); }
+            auto nb = blk (uid, type, b->value ("sec", 0), {}, b->value ("on", true));
+            if (findKalPedal (type)) nb["fresh"] = true;
+            *b = nb;
+            for (auto& s : p["scenes"]) if (s.contains ("v")) s["v"].erase (uid);   // another pedal's controls mean nothing here
+            if (p["expr"].value ("uid", std::string()) == uid) p["expr"] = { { "to", "none" } };
+        }
+        if (d->nam && m.contains ("cap")) (*b)["cap"] = m.value ("cap", std::string());
+        touched();
+        applyPreset (true);
+        if (d->category == Category::Amp) cabFollows (uid);
+        applyScene (scene, false);
         return stateJson();
     }
     if (op == "preset") { const int n = (int) doc["presets"].size(); stepPreset (((m.value ("i", 0) - current) % n + n) % n); return stateJson(); }
