@@ -126,7 +126,7 @@ std::unique_ptr<PedalRack::Slot> PedalRack::makeSlot (const std::string& id, std
 // ambient pedals wobble or smear a bass's fundamental. The synths, the octaves and the pitch
 // drops are the low end, so they start with it off. So do the pedals with a bass split of
 // their own (Speckle, Jetstream, SeaSick and Prism Patch on their Bass input, Backtrack's
-// Low keep, Lathe's Keep Lows Dry): two crossovers at once leave a 3 dB dip where they
+// Low keep, Lathe's Keep Lows Dry, Whiteout's Low Split): two crossovers at once leave a 3 dB dip where they
 // meet. Grotto's own Bass switch keeps the cave off the fundamental. Monolith's Bass Guard
 // only keeps the reverb off the lows too, but its Mix still turned the dry lows down 2 dB.
 float PedalRack::cleanLowsDefault (const std::string& id)
@@ -189,6 +189,7 @@ const std::vector<std::pair<const char*, const char*>>& PedalRack::bassStart (co
         { "grotto",     { { "Bass", "On" } } },
         { "divebomb",   { { "Model", "Bass" }, { "Input", "Bass" } } },
         { "bitrot",     { { "Input", "Bass" }, { "Sub Floor", "On" }, { "Level", "=4" } } },
+        { "whiteout",   { { "Input", "Bass" }, { "Low Split", "=100" } } },
     };
     static const std::vector<std::pair<const char*, const char*>> none;
     const auto it = t.find (id);

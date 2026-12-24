@@ -1,3 +1,11 @@
+Keystone 0.7.15: Whiteout, a new pedal in Kaleidoscope and a new block in Konsole. Update firmware and the phone app for this.
+
+Whiteout is two distortions and three reverbs that climb from a whisper to a wall, after the Reuss Plasmatron and the Keeley Loomer. One control, Climb, brings everything in: clean at the heel, then grit, then fuzz on top, then the whole wall, louder and wider. The wash is Focus (echoes into a dense reverb with a chorus), Reverse (backwards swells) or Hall (very long, with an octave that grows in the tail), after the wall or before it.
+
+In Kaleidoscope: the expression pedal is Climb. A is on or off, and dead silence while you hold it. B taps the wall in and out, or holds it in. C is the wash, and hold for the next one. D freezes the wash. E is the next of twelve presets. It starts set for bass, with everything under 100 Hz kept clean.
+
+In Konsole: Climb, Grit, Fuzz, Mix, Wash and Decay on the dials, with the wall, the wash and freeze as switches. Put Climb on the expression pedal, or give it a Ramp and let it build by itself. Everything else is on its All controls page.
+
 Keystone 0.7.14: TONE3000 inside Konsole, undo, Saved or Mine, and captures at the right level. Update firmware and the phone app for this.
 
 Browse TONE3000: tap an amp's name, then Browse TONE3000. You sign in once on their own page with your email and a 6-digit code, pick an amp there and come straight back. Tap any of its models and Keystone puts it on your amp so you can choose by ear, then keep it or put your old amp back. The ones you try and don't keep are cleared off the Pi. Your TONE3000 favourites, downloads and uploads have tabs of their own, with what's trending, and every capture shows its picture and who made it. Powered by TONE3000, https://www.tone3000.com

@@ -161,6 +161,47 @@ int main (int argc, char** argv)
         if (upHeld < 0.12 || dryHeld > upHeld * 0.3) { std::printf ("FAIL divebomb: holding B doesn't shift the note\n"); ok = false; }
     }
 
+    // Whiteout (0.7.15), played the way Keystone plays it: the expression pedal climbs from the
+    // clean note to the wall, B brings the wall in by itself, and holding A is dead silence
+    if (std::find (ids.begin(), ids.end(), std::string ("whiteout")) != ids.end())
+    {
+        std::string e;
+        rack.load ("whiteout", e);
+        for (int k = 0; k < 100 && ! rack.running(); ++k) { rack.process (in.data(), out.data(), n, false); MessageManager::getInstance()->runDispatchLoopUntil (10); }
+        long at = 0;
+        // real time, a block at a time: the pedal's footswitches run on the clock, not the audio
+        auto play = [&] (double secs)
+        {
+            double sum = 0; const int blocks = (int) (secs * 48000 / n), half = blocks / 2;
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (int i = 0; i < n; ++i, ++at)
+                {
+                    const double t = (double) (at % 24000) / 48000.0, w = 2 * MathConstants<double>::pi * 110.0 * t;
+                    in[(size_t) i] = (float) (0.2 * std::exp (-2.0 * t) * std::min (1.0, t * 500) * (std::sin (w) + 0.5 * std::sin (2 * w) + 0.3 * std::sin (3 * w)));
+                }
+                std::fill (out.begin(), out.end(), 0.0f);
+                rack.process (in.data(), out.data(), n, false);
+                if (b >= half) for (float v : out) sum += (double) v * v;
+                MessageManager::getInstance()->runDispatchLoopUntil (2);
+            }
+            return 10.0 * std::log10 (sum / ((blocks - half) * n) + 1e-12);
+        };
+        auto cc = [&] (int number, int value) { rack.pushMidi (MidiMessage::controllerEvent (16, number, value)); };
+        cc (11, 0); play (1.0); const double heel = play (1.5);
+        cc (11, 127); play (1.0); const double toe = play (1.5);
+        cc (20, 127); play (0.8); const double held = play (0.5); cc (20, 0);
+        play (0.5); const double back = play (1.5);
+        cc (11, 0); play (3.0); const double heel2 = play (1.5);
+        cc (21, 127); play (0.1); cc (21, 0); play (1.0); const double wall = play (1.5);
+        std::printf ("Whiteout: heel %.1f dB, toe %.1f, A held %.1f, let go %.1f, heel again %.1f, B tapped %.1f\n", heel, toe, held, back, heel2, wall);
+        report << "\nWhiteout with a plucked A: heel " << String (heel, 1) << " dB, toe " << String (toe, 1) << ", A held " << String (held, 1) << ", B's wall " << String (wall, 1) << ".\n";
+        if (toe < heel + 5.0) { std::printf ("FAIL whiteout: the expression pedal doesn't bring the wall in\n"); ok = false; }
+        if (held > -90.0) { std::printf ("FAIL whiteout: holding A isn't silent\n"); ok = false; }
+        if (back < toe - 3.0 || heel2 > heel + 2.0) { std::printf ("FAIL whiteout: it doesn't come back as it was\n"); ok = false; }
+        if (wall < heel + 5.0) { std::printf ("FAIL whiteout: B doesn't bring the wall in\n"); ok = false; }
+    }
+
     // Konsole (0.7.4): each pedal as a block in a guitar rig. Its block's controls must all be
     // real controls of the plugin, by name; it must play cleanly as an insert, fading in over
     // the dry; and a block control must really move the plugin's control

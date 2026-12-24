@@ -40,9 +40,9 @@ struct PedalInfo
     const char* altExp = "";
 };
 
-inline const std::array<PedalInfo, 14>& pedalTable()
+inline const std::array<PedalInfo, 15>& pedalTable()
 {
-    static const std::array<PedalInfo, 14> t { {
+    static const std::array<PedalInfo, 15> t { {
         { "murmur", "Murmur", "Chase Bliss MOOD", "#9B8CFF",
           { { { "WET", "Wet channel on or off", "Freeze", "FREEZE" }, { "LOOP", "Loop: record, play, stop", "Overdub", "OVERDUB" },
               { "TAP", "Tap the delay time", "Save to the slot", "SAVE" }, { "SLOT", "Next preset slot", "Previous slot", "PREVIOUS" } } },
@@ -103,6 +103,10 @@ inline const std::array<PedalInfo, 14>& pedalTable()
           { { { "ON", "On or off", "Trill", "TRILL" }, { "PITCH 1", "Pitch 1, or the glide", "", "" },
               { "PITCH 2", "Pitch 2", "", "" }, { "DROP", "The drop", "", "" } } },
           "TRILL RATE" },
+        { "whiteout", "Whiteout", "Reuss Plasmatron and Keeley Loomer", "#7FE3FF",
+          { { { "ON", "On or off", "Dead silence while held", "SILENCE" }, { "WALL", "The wall in, or out again", "The wall while held", "WHILE HELD" },
+              { "WASH", "Wash on or off", "Next wash", "NEXT WASH" }, { "FREEZE", "Freeze the wash, or let it go", "", "" } } },
+          "E: next preset.", "CLIMB", "NEXT PRESET" },
     } };
     return t;
 }

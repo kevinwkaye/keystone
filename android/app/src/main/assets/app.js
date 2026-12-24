@@ -1117,7 +1117,7 @@ var KS = (function () {
       rigTile('connection', 'Connection', cnLine, c ? (wf && wf.can && wf.on && !/^On/.test(wf.status || '') ? '#F0997B' : '#5DCAA5') : '#F0997B') +
       (p ? rigTile('visuals', 'Visuals', vs.name, p.on ? (p.mode === 'black' ? '#F0997B' : '#5DCAA5') : '#8A847A') : '') +
       rigTile('recorder', 'Recorder', rcLine, r.on ? '#E5484D' : on('rec.on') ? '#5DCAA5' : '#8A847A') +
-      rigTile('kal', 'Kaleidoscope', S.kal && S.kal.gigLock ? 'Gig lock on' : 'Fourteen pedals to play with', '#8A847A') +
+      rigTile('kal', 'Kaleidoscope', S.kal && S.kal.gigLock ? 'Gig lock on' : 'Fifteen pedals to play with', '#8A847A') +
       rigTile('kon', 'Konsole', S.kal && S.kal.gigLock ? 'Gig lock on' : 'The guitar rig', '#8A847A') +
       rigTile('files', 'Files', 'Send captures, videos\nor a report', S.report && S.report.busy || S.files && S.files.busy ? '#F0C27B' : '#8A847A') +
       rigTile('updates', 'Updates', upNew ? u.latest + ' is out' : u.checking ? 'Checking' : 'Up to date', upNew ? '#4B57FF' : '#8A847A', upNew ? 'NEW' : '');
@@ -1163,7 +1163,7 @@ var KS = (function () {
     } else if (pg === 'connection') {
       body = rowList(mine) + wifiCard();
     } else if (pg === 'kal') {
-      body = '<section class="card">' + gigLockRow() + '<span class="small">Fourteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>';
+      body = '<section class="card">' + gigLockRow() + '<span class="small">Fifteen pedal plugins to mess about with, one at a time. Tap the name on Play to get there. Gig lock keeps it shut and never costs the band rig anything.</span></section>';
     } else if (pg === 'kon') {
       body = '<section class="card"><span class="small">Konsole is the guitar rig: two lanes of blocks, scenes and stomps, on its own like Kaleidoscope. While it\'s up, Keystone\'s effects and the projector rest. Turn your phone on its side to play it.</span>' +
         '<button type="button" class="wide blue" data-act="konOn">Play Konsole</button></section>';

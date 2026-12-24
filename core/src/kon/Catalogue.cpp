@@ -99,6 +99,7 @@ const std::vector<Entry>& entries()
         { kalDefAt<0>, kalMk<0> }, { kalDefAt<1>, kalMk<1> }, { kalDefAt<2>, kalMk<2> }, { kalDefAt<3>, kalMk<3> },
         { kalDefAt<4>, kalMk<4> }, { kalDefAt<5>, kalMk<5> }, { kalDefAt<6>, kalMk<6> }, { kalDefAt<7>, kalMk<7> },
         { kalDefAt<8>, kalMk<8> }, { kalDefAt<9>, kalMk<9> }, { kalDefAt<10>, kalMk<10> }, { kalDefAt<11>, kalMk<11> },
+        { kalDefAt<12>, kalMk<12> },
     };
     return e;
 }

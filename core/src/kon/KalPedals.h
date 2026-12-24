@@ -64,6 +64,9 @@ inline const std::vector<KalPedal>& kalPedals()
         { "divebomb", "Divebomb", "Treadle and stomp pitch", "Pitch dives on the treadle", 2.0f,
           { { { "Setting", "Setting" }, { "Treadle", "Treadle" }, { "Level", "Level" }, { "Glitch", "Glitch" }, { "", "" }, { "", "" } } },
           { { { "Shift layer on", "Shift layer" }, { "", "" }, { "", "" } } } },
+        { "whiteout", "Whiteout", "Reuss Plasmatron and Keeley Loomer", "Two distortions and a reverb that climb into a wall", 6.0f,
+          { { { "Climb", "Climb" }, { "Grit Gain", "Grit" }, { "Fuzz", "Fuzz" }, { "Mix", "Mix" }, { "Blend", "Wash" }, { "Decay", "Decay" } } },
+          { { { "Wall In", "Wall in" }, { "Wash On", "Wash" }, { "Freeze", "Freeze" } } } },
     };
     return t;
 }

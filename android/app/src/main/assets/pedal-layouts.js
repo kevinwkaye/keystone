@@ -264,6 +264,23 @@ window.KS_PEDAL_LAYOUTS = (function () {
       ],
       hide: ['Keeper'],
       rename: { 'Trill sync': 'Trill follows the song tempo' }
+    },
+    whiteout: {
+      top: ['Wash Mode'],
+      rows: [[
+        { title: 'CLIMB', knobs: ['Climb', 'Level'] },
+        { title: 'WALL', knobs: ['Grit Gain|Grit', 'Fuzz'] },
+        { title: 'WASH', knobs: ['Blend', 'Decay'] }
+      ]],
+      steps: ['Preset', 'Fuzz Voice'],
+      feet: [{ lit: 'Bypass', inv: true }, { lit: 'Wall In' }, { lit: 'Wash On' }, { lit: 'Freeze' }],
+      sections: [
+        { name: 'The wall', sum: 'Mix, tone for each distortion, width, low split', params: ['Mix', 'Grit Bass', 'Grit Treble', 'Low Gain', 'Fuzz Tone', 'Fuzz Filter', 'Tight', 'Width', 'Low Split'] },
+        { name: 'The wash', sum: 'Warmth, depth, before or after the wall', params: ['Warmth', 'Depth', 'Order', 'Hall Octave'] },
+        { name: 'The climb', sum: 'How fast B brings it in, how loud it gets, clean underneath', params: ['Rise', 'Fall', 'Lift', 'Keep Clean'] },
+        { name: 'Input and switches', sum: 'Input type, gate, output, the footswitch jobs', params: ['Input', 'Gate', 'Output', 'Wall In', 'Wash On', 'Freeze', 'Bypass'] }
+      ],
+      hide: ['Keeper', 'Silence']
     }
   };
   // Kaleidoscope's own two (0.6.15), first on every pedal: below the crossover you hear the
