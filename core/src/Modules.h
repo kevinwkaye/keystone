@@ -20,8 +20,14 @@ inline bool Vb (const Vals& v, P p) { return v[(size_t) p] > 0.5f; }
 // How loud Kevin is playing, learnt from note peaks (the Quack and Speckle lessons):
 // halfway towards a louder note, a third of the way towards a softer one, holding
 // through silence. A swell's peak is where it levels off.
+// Brushing the strings between songs isn't playing (0.7.17, as in Kuddle): anything 20 dB
+// under your level is ignored until a dozen come in a row with no real note, so a bass turned
+// right down is still learnt. A note far over the level sets it at once.
 struct PlayLevel
 {
+    static constexpr float kTouch = 0.1f, kFloor = 2.0e-3f, kJump = 3.0f;
+    static constexpr int kTouches = 12;
+    int touches = 0;
     float level = 0.05f;           // linear peak of a typical note
     float riseMax = 0, env = 0, holdLeft = 0;
     float att = 0, rel = 0, holdSamples = 0, stallSamples = 0, sinceRise = 0;
@@ -35,7 +41,7 @@ struct PlayLevel
         stallSamples = 0.25f * sr;
         reset();
     }
-    void reset() { level = 0.05f; riseMax = env = holdLeft = sinceRise = 0; rising = false; }
+    void reset() { level = 0.05f; riseMax = env = holdLeft = sinceRise = 0; rising = false; touches = 0; }
 
     // returns the smoothed envelope
     float process (float x)
@@ -46,6 +52,7 @@ struct PlayLevel
         else env = a + (env - a) * rel;
         env = undenorm (env);
 
+        if (env > level * kJump) { level = env / kJump; touches = 0; }
         if (env > riseMax * 1.02f && env > 1.0e-4f)
         {
             riseMax = env;
@@ -67,7 +74,9 @@ struct PlayLevel
     }
     void learn (float peak)
     {
-        if (peak < 3.0e-4f) return;   // ignore noise floor bumps (about -70 dBFS)
+        if (peak < kFloor) return;   // hum, hiss and handling (about -54 dBFS)
+        if (peak < level * kTouch && ++touches < kTouches) return;
+        touches = 0;
         level += (peak - level) * (peak > level ? 0.5f : 0.333f);
     }
     // Quiet means 23 dB under the playing level, with a floor near -94 dBFS.

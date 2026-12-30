@@ -78,7 +78,7 @@ public:
         capOut.assign ((size_t) maxBlock, 0.0f);
         namIn.assign ((size_t) maxBlock, 0.0f);
         namOut.assign ((size_t) maxBlock, 0.0f);
-        onS.setTime (0.015f, sr);
+        onS.setTime (0.005f, sr);
         lowIntoHpMix.setTime (0.05f, sr);
         lowIntoHp1.highPass (100, 0.707f, sr);
         lowIntoHp2 = lowIntoHp1;
@@ -90,11 +90,9 @@ public:
         for (auto& vc : voices) vc.reset();
         dryDelay.reset(); capDelayA.reset(); capDelayB.reset();
         capRunning = false; capWarm = 0;
-        onS.reset (0); xf = 0; xfTarget = 0;
+        onS.reset (0); xf = 0; xfTarget = 0; learnFast[0] = learnFast[1] = kLearnWindows;
         trim[0] = trim[1] = trimTarget[0] = trimTarget[1] = 1.0f;
         trimSeeded[0] = trimSeeded[1] = false;
-        idle = true;
-        warmLeft = 0;
         lowIntoHp1.reset(); lowIntoHp2.reset();
     }
 
@@ -102,6 +100,7 @@ public:
     void update (const Vals& v, bool bloomActive, float bloom, float splitFreq, bool haveCapture, float dirtMix = 1.0f)
     {
         on = Vb (v, P::DriveOn);
+        const bool silent = onS.value < 1.0e-4f;   // off until now: whatever voice comes on, comes on whole
         onS.set (on ? clampf (dirtMix, 0.0f, 1.0f) : 0.0f);
         // each voice has its own source: a capture saved at high gain can't play a light
         // Edge, so Edge defaults to the model and Drive to the capture
@@ -111,12 +110,21 @@ public:
         float target = (float) Vi (v, P::DriveVoice);
         if (Vi (v, P::DriveMorph) == 1 && bloomActive) target = bloom;
         xfTarget = target;
+        if (silent) xf = target;
         xfStep = 1.0f / std::max (1.0f, V (v, P::DriveFade) * 0.001f * sr);
         autoMatch = Vi (v, P::DriveMatch) == 1;
         voices[0].update (sr, V (v, P::EdgeGain), V (v, P::EdgeTone), V (v, P::EdgeLevel), V (v, P::EdgeLowCut),
                           V (v, P::EdgePresence), V (v, P::EdgeGate), Vi (v, P::EdgeMode), capVoice[0]);
         voices[1].update (sr, V (v, P::DriveGain), V (v, P::DriveTone), V (v, P::DriveLevel), V (v, P::DriveLowCut),
                           V (v, P::DrivePresence), V (v, P::DriveGate), Vi (v, P::DriveMode), capVoice[1]);
+        for (int k = 0; k < 2; ++k)
+        {
+            // its level knob acts at once; new gain or a new kind of voice finds its level quickly
+            const float g = voices[k].gain * voices[k].capGain;
+            if (lastLevel[k] > 0 && voices[k].levelGain != lastLevel[k]) learnFast[k] = kLearnWindows;
+            if (g != lastGain[k] || capVoice[k] != lastCap[k] || voices[k].mode != lastMode[k]) learnFast[k] = kLearnWindows;
+            lastLevel[k] = voices[k].levelGain; lastGain[k] = g; lastCap[k] = capVoice[k]; lastMode[k] = voices[k].mode;
+        }
         for (int k = 0; k < 2; ++k)
             if (! trimSeeded[k])
             {
@@ -135,25 +143,12 @@ public:
         }
     }
 
-    bool active() const { return on || ! onS.settled() || onS.value > 0.0001f; }
-
     // high: the high band (in/out). low: the low band, for "low end into drive".
     void process (float* high, const float* low, int n, CaptureSlot::Model* capture)
     {
-        if (! active())
-        {
-            idle = true;
-            for (int i = 0; i < n; ++i) { dryDelay.push (high[i]); high[i] = dryDelay.at (kLatency); }
-            return;
-        }
-        if (idle)
-        {
-            // coming back on: clear stale filter state and run 20 ms silently before
-            // fading in, so the first wet samples are settled, not a transient
-            idle = false;
-            for (auto& vc : voices) vc.reset();
-            warmLeft = (int) (0.02f * sr);
-        }
+        // Off, it keeps running unheard with its level already matched, so the footswitch only
+        // opens the door (0.7.17). Before, it started cold on every press and took most of a
+        // second to come up to level. It never costs more than playing with Drive on.
         // input with some of the low band, if asked
         for (int i = 0; i < n; ++i) namIn[(size_t) i] = high[i] + lowInto * low[i];
 
@@ -164,17 +159,9 @@ public:
         (void) capture;
 #endif
         const bool cv[2] = { capVoice[0] && haveCap, capVoice[1] && haveCap };
-        // The capture only runs while a voice that uses it can be heard or is coming in,
-        // so a capture on Drive costs nothing while you play Edge. Starting it again, it
-        // runs silently for 90 ms first so its memory is full of real playing, not old
-        // sound, and the switch waits for that.
-        auto heardOrWanted = [&] (int k)
-        {
-            if (! cv[k]) return false;
-            const float wNow = smoothstep (xf);
-            return k == 1 ? (wNow > 0.001f || xfTarget > 0.001f) : (wNow < 0.999f || xfTarget < 0.999f);
-        };
-        const bool needCap = heardOrWanted (0) || heardOrWanted (1);
+        // The capture runs all the time a voice uses it, so a switch never waits for it. It only
+        // warms up (90 ms, silently) when it's just been loaded.
+        const bool needCap = cv[0] || cv[1];
         if (needCap && ! capRunning) { capRunning = true; capWarm = (int) (0.09f * sr); warmIn = warmOut[0] = warmOut[1] = 0; }
         if (! needCap) capRunning = false;
 
@@ -233,10 +220,11 @@ public:
                 }
             }
             float a = 0, b = 0;
-            if (w < 0.999f) { a = (cv[0] ? capDelayA.at (kLatency) : voices[0].model (x)) * trim[0]; voices[0].measureOut (a); }
-            else if (! cv[0]) voices[0].idleModel (x);
-            if (w > 0.001f) { b = (cv[1] ? capDelayB.at (kLatency) : voices[1].model (x)) * trim[1]; voices[1].measureOut (b); }
-            else if (! cv[1]) voices[1].idleModel (x);
+            // both voices always, so whichever you switch to is already at its level
+            a = (cv[0] ? capDelayA.at (kLatency) : voices[0].model (x)) * trim[0];
+            b = (cv[1] ? capDelayB.at (kLatency) : voices[1].model (x)) * trim[1];
+            if (! (warming && cv[0])) voices[0].measureOut (a);
+            if (! (warming && cv[1])) voices[1].measureOut (b);
             voices[0].measureIn (x); voices[1].measureIn (x);
             namOut[(size_t) i] = a + (b - a) * w;
         }
@@ -247,9 +235,7 @@ public:
             float wet = namOut[(size_t) i];
             if (hm > 0.0001f) { const float h = lowIntoHp2.process (lowIntoHp1.process (wet)); wet = wet + (h - wet) * hm; }
             dryDelay.push (high[i]);
-            float g;
-            if (warmLeft > 0) { --warmLeft; g = onS.value; }
-            else g = onS.next();
+            const float g = onS.next();
             high[i] = dryDelay.at (kLatency) * (1.0f - g) + wet * g;
         }
         // level match: steer each voice's trim towards the level of the clean high band
@@ -263,7 +249,8 @@ public:
                 if (in > 3.0e-3f && out > 1.0e-5f && vc.measuredOutSamples > 0)
                 {
                     const float want = clampf (trim[k] * in / out * vc.levelGain, 0.06f, 16.0f);
-                    trimTarget[k] += (want - trimTarget[k]) * 0.15f;   // the trim glides there sample by sample
+                    trimTarget[k] += (want - trimTarget[k]) * (learnFast[k] > 0 ? 0.7f : 0.15f);   // the trim glides there sample by sample
+                    if (learnFast[k] > 0) --learnFast[k];
                 }
                 vc.clearMeasure();
             }
@@ -366,16 +353,16 @@ private:
             const float y = os.down (a, b);
             return shape (fizz.process (dc.process (y)) / std::sqrt (gain));
         }
-        // keep the oversampler's history fresh when the voice is silent, so a switch
-        // doesn't play stale samples
-        void idleModel (float x) { float a, b; os.up (x * gain, a, b); a = clip (a); b = clip (b); os.down (a, b); }   // in order (0.5.5)
     };
 
     float sr = 48000;
     Voice voices[2];
     float trim[2] { 1, 1 }, trimTarget[2] { 1, 1 };
-    bool trimSeeded[2] { false, false }, idle = true;
-    int warmLeft = 0;
+    bool trimSeeded[2] { false, false };
+    static constexpr int kLearnWindows = 5;   // 100 ms each
+    int learnFast[2] { kLearnWindows, kLearnWindows }, lastMode[2] { -1, -1 };
+    float lastLevel[2] { 0, 0 }, lastGain[2] { -1, -1 };
+    bool lastCap[2] { false, false };
     float trimGlide = 0.0003f;
     bool on = true, useCapture = false, autoMatch = true;
     float xf = 0, xfTarget = 0, xfStep = 0.001f;

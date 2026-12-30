@@ -154,6 +154,63 @@ int main (int argc, char** argv)
     const auto line = bassLine (8.0f, -12.0f);
     const float inRms = rms (line);
 
+    // ---- brushing the strings in a gap doesn't wind the valve up (0.7.17) ----
+    {
+        // a round note, and how much sits between about 900 Hz and 3 kHz against all of it
+        auto add = [] (std::vector<float>& v, float amp, float sec)
+        {
+            for (size_t i = 0; i < (size_t) (sec * kSr); ++i)
+            {
+                const float t = (float) i / kSr;
+                float s = 0;
+                for (int h = 1; h < 5; ++h) s += std::sin (ks::kTwoPi * 110.0f * (float) h * t) * std::exp (-t * (1.0f + (float) h)) / (float) (h * h);
+                v.push_back (amp * s * std::min (1.0f, t * 480.0f));
+            }
+        };
+        struct Note { float dirt, level; };
+        auto after = [&] (float touch, int count, float level)
+        {
+            std::vector<float> in;
+            for (int k = 0; k < 8; ++k) add (in, 0.2f, 0.5f);
+            for (int k = 0; k < count; ++k) { add (in, touch, 0.4f); in.insert (in.end(), (size_t) (0.6f * kSr), 0.0f); }
+            const size_t at = in.size();
+            add (in, level, 0.5f);
+            Engine e; e.prepare (kSr, 64); e.setParams (Params {});
+            std::vector<float> l (in.size()), r (in.size());
+            for (size_t i = 0; i + 64 <= in.size(); i += 64) e.process (in.data() + i, l.data() + i, r.data() + i, 64);
+            const float a = 1.0f - std::exp (-ks::kTwoPi * 900.0f / kSr);
+            float y1 = 0, y2 = 0, y3 = 0; double hi = 1e-20, all = 1e-20;
+            for (size_t i = at; i + 64 < in.size(); ++i)
+            {
+                y1 += a * (l[i] - y1); const float h1 = l[i] - y1;
+                y2 += a * (h1 - y2);   const float h2 = h1 - y2;
+                y3 += a * (h2 - y3);   const float h3 = h2 - y3;
+                hi += h3 * h3; all += l[i] * l[i];
+            }
+            return Note { (float) (10 * std::log10 (hi / all)), (float) (10 * std::log10 (all / 24000.0)) };
+        };
+        const Note silent = after (0.0f, 10, 0.2f);
+        for (float touch : { 0.0008f, 0.004f, 0.012f })
+        {
+            const Note n = after (touch, 10, 0.2f);
+            char s[160]; std::snprintf (s, sizeof s, "after light touches at %.0f dB the next note is as clean as after silence (%+.1f dB dirt, %+.1f dB level)",
+                                        20 * std::log10 (touch), n.dirt - silent.dirt, n.level - silent.level);
+            check (std::fabs (n.dirt - silent.dirt) < 2.0f && std::fabs (n.level - silent.level) < 1.5f, s);
+        }
+        // the bass turned right down is still learnt, and turned back up it doesn't blow up
+        PlayLevel d; d.prepare (kSr);
+        std::vector<float> v; for (int k = 0; k < 8; ++k) add (v, 0.2f, 0.5f);
+        for (float x : v) d.process (x);
+        const float loud = d.level;
+        v.clear(); for (int k = 0; k < 30; ++k) add (v, 0.01f, 0.5f);
+        for (float x : v) d.process (x);
+        const float quiet = d.level;
+        v.clear(); add (v, 0.2f, 0.1f);
+        for (float x : v) d.process (x);
+        check (quiet < loud * 0.2f, "a bass turned right down is learnt within a few bars");
+        check (d.level > loud * 0.25f, "turned back up, the first note sets the level at once");
+    }
+
     // ---- every preset and every effect alone: finite, under the ceiling, level kept ----
     struct Case { std::string name; Params p; };
     std::vector<Case> cases { { "Voodoo", voodoo() }, { "Khruangbin", khruangbin() }, { "Dub", dub() } };

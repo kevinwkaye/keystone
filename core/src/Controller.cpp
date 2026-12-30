@@ -123,6 +123,11 @@ struct Controller::State
     double lastTap = 0;                     // tap tempo
     std::array<double, 4> tapGaps {};
     int tapCount = 0;
+    // Stomps act on the press (0.7.17): what each switch's press changed, to put back if it
+    // turns out to be a hold or half of a two-switch press
+    std::array<bool, 4> pressActed {};
+    std::array<std::vector<std::pair<P, float>>, 4> pressWas;
+    int pressSong = -1;
     int undoSong = -1;                      // Song mode: where a C press came from, in case it was half of C+D
     double undoAt = -10;
     std::vector<Song> other;
@@ -1460,6 +1465,44 @@ void Controller::onFootswitch (int sw, int ev)
     const bool tuning = tunerOn();
     auto toggle = [&] (P p) { setValue (p, value (p) > 0.5f ? 0.0f : 1.0f); };
     auto now = steadyNow;
+    // Stomp mode and Kuddle: the effect switches as your foot goes down, not as it lifts. If the
+    // press becomes a hold or half of E or F, what it changed goes back first. Tap D in Keystone
+    // (the drone) still waits for the lift: it catches a note, so there's nothing to put back
+    if (sw >= 0 && sw < 4 && ! s->kon && ! s->kal)
+    {
+        auto& acted = s->pressActed;
+        auto putBack = [&] (int k)
+        {
+            if (! acted[(size_t) k]) return;
+            acted[(size_t) k] = false;
+            if (s->pressSong != s->current) return;   // the song moved on: those values aren't its
+            for (auto& [p, v] : s->pressWas[(size_t) k]) if (value (p) != v) setValue (p, v);
+        };
+        const bool stomps = s->rig == 1 ? ! s->kudLoop : s->footMode == 0 && sw < 3;
+        if (ev == E::Down)
+        {
+            acted[(size_t) sw] = false;
+            const bool tapB = s->rig == 0 && s->tapArmed && sw == 1;
+            if (stomps && ! tuning && ! tapB && value (P::FsAct) < 0.5f)
+            {
+                static const P bank[3][3] = { { P::DriveOn, P::BitrotOn, P::PreFlip }, { P::FiltOn, P::DimOn, P::WahOn }, { P::GrOn, P::DlOn, P::RvOn } };
+                static const P kud[4] = { P::KMuteOn, P::KWahOn, P::KRoomOn, P::KTapeOn };
+                auto& was = s->pressWas[(size_t) sw];
+                was.clear();
+                const P p = s->rig == 1 ? kud[sw] : bank[std::clamp (s->bank, 0, 2)][sw];
+                if (p == P::DriveOn) was.push_back ({ P::DriveVoice, value (P::DriveVoice) });
+                was.push_back ({ p, value (p) });
+                if (s->rig == 0) s->tapArmed = false;   // any other switch ends tapping
+                onFootswitch (sw, (int) E::Tap);
+                acted[(size_t) sw] = true;
+                s->pressSong = s->current;
+                return;
+            }
+        }
+        else if (ev == E::Tap && acted[(size_t) sw]) { acted[(size_t) sw] = false; return; }   // done on the press
+        else if (ev == E::HoldStart) putBack (sw);
+        else if (ev == E::ComboAB || ev == E::ComboCD) { putBack (sw); putBack (sw + 1); }
+    }
     if (s->kon)
     {
         // Konsole (0.7.0): tap A to D a scene (or a block in Stomp mode); tap C and D together

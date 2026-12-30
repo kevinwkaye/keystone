@@ -349,6 +349,8 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     d.play.prepare (s, 0.045f);
     for (auto* sm : { &d.lowLevel, &d.highLevel, &d.outLevel, &d.tunerGate, &d.bitrotOn, &d.preOn, &d.filtOn, &d.dimOn, &d.wahOn })
         sm->setTime (0.015f, s);
+    // a footswitch lands at once: as short as it goes without a click (0.7.17, was 15 ms)
+    for (auto* sm : { &d.bitrotOn, &d.preOn, &d.filtOn, &d.dimOn, &d.wahOn }) sm->setTime (0.005f, s);
     d.volume.setTime (0.012f, s); d.volume.reset (1);
     d.wahOn.reset (0);
     d.bloomS.setTime (0.02f, s);
@@ -950,24 +952,22 @@ void Engine::process (const float* in, float* out, int numSamples)
                 const float mk = 1.0f + bg[i] * (d.bitMake - 1.0f);
                 h *= mk;
                 const float fg = filtHigh ? d.filtOn.next() : 0.0f;
-                if (fg > 1.0e-4f) h = h + (d.filter.process (h) - h) * fg;
+                if (filtHigh) h = h + (d.filter.process (h) - h) * fg;
                 // the pedal wah on the full sound, so the bottom end stays solid under it
-                const float wg = d.wahOn.next();
-                if (wg > 1.0e-4f)
                 {
+                    // off, it runs unheard and keeps its level matched, so it lands right (0.7.17)
+                    const float wg = d.wahOn.next();
                     const float lows = lowA * llNow * lm[i];
                     const float pre = d.earPreShelf.process (d.earPreHp.process (h + lows));
-                    h = h + (d.wah.process (h) * d.wahTrim - h) * wg;
-                    const float post = d.earPostShelf.process (d.earPostHp.process (h + lows));
-                    if (wg > 0.99f)
+                    const float wet = d.wah.process (h) * d.wahTrim;
+                    const float post = d.earPostShelf.process (d.earPostHp.process (wet + lows));
+                    h += (wet - h) * wg;
+                    d.wahPre += (pre * pre - d.wahPre) * d.wahAvg;
+                    d.wahPost += (post * post - d.wahPost) * d.wahAvg;
+                    if (d.wahPre > 1.0e-7f && d.wahPost > 1.0e-10f)
                     {
-                        d.wahPre += (pre * pre - d.wahPre) * d.wahAvg;
-                        d.wahPost += (post * post - d.wahPost) * d.wahAvg;
-                        if (d.wahPre > 1.0e-7f && d.wahPost > 1.0e-10f)
-                        {
-                            const float want = clampf (d.wahTrim * std::sqrt (d.wahPre / d.wahPost), 0.25f, 4.0f);
-                            d.wahTrim += (want - d.wahTrim) * d.wahGlide;
-                        }
+                        const float want = clampf (d.wahTrim * std::sqrt (d.wahPre / d.wahPost), 0.25f, 4.0f);
+                        d.wahTrim += (want - d.wahTrim) * d.wahGlide;
                     }
                 }
                 const float dg = d.dimOn.next();
@@ -999,21 +999,17 @@ void Engine::process (const float* in, float* out, int numSamples)
                 if (! filtHigh)
                 {
                     // the envelope filter on the whole bass, so it sweeps the note you play
+                    // (off, it runs unheard, already at its level: 0.7.17)
                     const float wg = d.filtOn.next();
-                    if (wg > 1.0e-4f)
-                    {
-                        // kept at the level you were playing at, as ears weigh it (0.7.10)
-                        const float pre = d.flPreShelf.process (d.flPreHp.process (core));
-                        core = core + (d.filter.process (core) * d.flTrim - core) * wg;
-                        const float post = d.flPostShelf.process (d.flPostHp.process (core));
-                        if (wg > 0.99f)
-                        {
-                            d.flPre += (pre * pre - d.flPre) * d.wahAvg;
-                            d.flPost += (post * post - d.flPost) * d.wahAvg;
-                            if (d.flPre > 1.0e-7f && d.flPost > 1.0e-10f)
-                                d.flTrim += (clampf (d.flTrim * std::sqrt (d.flPre / d.flPost), 0.25f, 4.0f) - d.flTrim) * d.wahGlide;
-                        }
-                    }
+                    // kept at the level you were playing at, as ears weigh it (0.7.10)
+                    const float pre = d.flPreShelf.process (d.flPreHp.process (core));
+                    const float wet = d.filter.process (core) * d.flTrim;
+                    const float post = d.flPostShelf.process (d.flPostHp.process (wet));
+                    core += (wet - core) * wg;
+                    d.flPre += (pre * pre - d.flPre) * d.wahAvg;
+                    d.flPost += (post * post - d.flPost) * d.wahAvg;
+                    if (d.flPre > 1.0e-7f && d.flPost > 1.0e-10f)
+                        d.flTrim += (clampf (d.flTrim * std::sqrt (d.flPre / d.flPost), 0.25f, 4.0f) - d.flTrim) * d.wahGlide;
                 }
                 const float without = core + dr * wl + dl + rv;   // how it would sound with no Speckle
                 // Speckle's Mix works as on the plugin: past halfway it takes the dry down

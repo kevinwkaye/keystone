@@ -1871,6 +1871,73 @@ static void testBitrotPedal()
     }
 }
 
+// Brushing the strings in a gap isn't playing: the next note comes out as it does after silence (0.7.17)
+static void testTouchesInAGap()
+{
+    std::printf ("Light touches in a gap\n");
+    auto add = [] (std::vector<float>& v, float amp, float sec)
+    {
+        for (size_t i = 0; i < (size_t) (sec * kSr); ++i)
+        {
+            const float t = (float) (i / kSr);
+            float s = 0;
+            for (int h = 1; h < 5; ++h) s += std::sin (2.0f * (float) M_PI * 110.0f * (float) h * t) * std::exp (-t * (1.0f + (float) h)) / (float) (h * h);
+            v.push_back (amp * s * std::min (1.0f, t * 480.0f));
+        }
+    };
+    for (P on : { P::PreOn, P::FiltOn })
+    {
+        auto run = [&] (float touch)
+        {
+            Engine e; e.prepare (kSr, 64); neutral (e); e.setParam (on, 1);
+            std::vector<float> in;
+            for (int k = 0; k < 8; ++k) add (in, 0.2f, 0.5f);
+            for (int k = 0; k < 10; ++k) { add (in, touch, 0.4f); in.insert (in.end(), (size_t) (0.6 * kSr), 0.0f); }
+            const size_t at = in.size();
+            add (in, 0.2f, 0.5f);
+            auto y = render (e, in);
+            return std::vector<float> (y.begin() + (long) at, y.end());
+        };
+        const auto silent = run (0);
+        for (float touch : { 0.0008f, 0.004f, 0.012f })
+        {
+            const auto y = run (touch);
+            const double lv = 20 * std::log10 (rms (y.data(), y.size()) / rms (silent.data(), silent.size()));
+            const double top = bandDb (y, 1100, 0) - bandDb (silent, 1100, 0) - lv;
+            CHECK (std::fabs (lv) < 1.5 && std::fabs (top) < 2.0, "%s: after touches at %.0f dB the next note is unchanged (%+.1f dB level, %+.1f dB at 1.1 kHz)",
+                   on == P::PreOn ? "Preamp" : "Filter", 20 * std::log10 (touch), lv, top);
+        }
+    }
+}
+
+// A footswitch lands at once: within 20 ms the sound is at the level it settles at (0.7.17)
+static void testInstantOn (const char* capture = nullptr)
+{
+    std::printf ("Effects land at once%s\n", capture ? ", with a capture" : "");
+    std::vector<float> in;
+    for (size_t i = 0; i < (size_t) (5 * kSr); ++i)
+    {
+        const double t = i / kSr;
+        double s = 0;
+        for (int h = 1; h < 12; ++h) s += std::sin (2 * M_PI * 110 * h * t) / h;
+        in.push_back ((float) (0.12 * s * std::min (1.0, t * 50)));
+    }
+    const std::pair<P, const char*> fx[] = { { P::DriveOn, "Drive" }, { P::BitrotOn, "Bitrot" }, { P::PreOn, "Preamp" }, { P::FiltOn, "Filter" }, { P::DimOn, "Dimension" }, { P::WahOn, "Wah" } };
+    for (auto [p, name] : fx)
+    {
+        if (capture && p != P::DriveOn) continue;
+        Engine e; e.prepare (kSr, 64); neutral (e);
+        e.setParam (P::WahOn, 0); e.setParam (P::GlossOn, 0); e.setParam (P::DriveVoice, 1);
+        if (capture) { std::string err; CHECK (e.loadCapture (capture, err), "capture loads (%s)", err.c_str()); e.setParam (P::DriveSource, 0); }
+        const size_t sw = (size_t) (3 * kSr) / 64 * 64, w = (size_t) (2 * kSr / 110);
+        std::vector<float> out (in.size());
+        for (size_t i = 0; i + 64 <= in.size(); i += 64) { if (i == sw) e.setParam (p, 1); e.process (in.data() + i, out.data() + i, 64); }
+        const size_t end = sw + (size_t) (1.5 * kSr);
+        const double want = 20 * std::log10 (rms (out.data() + end, 10 * w)), got = 20 * std::log10 (rms (out.data() + sw + (size_t) (0.02 * kSr), w));
+        CHECK (std::fabs (got - want) < 1.0, "%s: 20 ms after the switch it's %+.1f dB from where it settles", name, got - want);
+    }
+}
+
 // The watch: hold C in Grit and the wrist works the pedal's job, then it glides back.
 static void testWatch()
 {
@@ -2059,6 +2126,28 @@ static void testController()
     CHECK (c.value (P::PreFlip) == 1, "Grit, tap C: preamp flipped to the second blend");
     CHECK (c.edited(), "stomps mark the song edited");
     {
+        // stomps act on the press (0.7.17); a hold or E puts back what the press changed
+        const float was = c.value (P::BitrotOn), dv = c.value (P::DriveVoice), don = c.value (P::DriveOn);
+        c.footswitchPress (1, t);
+        CHECK (c.value (P::BitrotOn) != was, "tap B: Bitrot switches as the foot goes down");
+        t += 0.1; c.footswitchRelease (1, t); t += 0.5;
+        CHECK (c.value (P::BitrotOn) != was, "and lifting it changes nothing more");
+        tap (1);
+        c.footswitchPress (0, t); t += 0.1; c.footswitchPress (1, t);
+        CHECK (c.value (P::BitrotOn) == was && c.value (P::DriveVoice) == dv && c.value (P::DriveOn) == don, "A then B together: tap tempo, and Drive goes back to how it was");
+        c.footswitchRelease (0, t); c.footswitchRelease (1, t); t += 0.5;
+        tap (0);   // ends tapping, Drive steps
+        CHECK (c.value (P::DriveVoice) != dv, "tap A leaves tap tempo and does its job");
+        tap (0);
+        c.setValue (P::FsAct, 1);
+        c.footswitchPress (1, t);
+        CHECK (c.value (P::BitrotOn) == was, "set to Release, nothing moves until the foot lifts");
+        t += 0.1; c.footswitchRelease (1, t); t += 0.5;
+        CHECK (c.value (P::BitrotOn) != was, "then it switches");
+        tap (1);
+        c.setValue (P::FsAct, 0);
+    }
+    {
         const float fBefore = c.value (P::FiltOn), dBefore = c.value (P::DimOn);
         hold (0);
         CHECK (c.bank() == 1 && c.value (P::FiltOn) == fBefore && c.value (P::DimOn) == dBefore && c.value (P::BitrotOn) == 1,
@@ -2172,11 +2261,11 @@ static void testController()
         CHECK (c.tapping() && c.lastToast() == "TAP TEMPO" && c.value (P::DriveVoice) == dv2 && c.value (P::BitrotOn) == br2, "E from two instant presses 120 ms apart: tap tempo");
         std::this_thread::sleep_for (std::chrono::milliseconds (2100));
         c.tick (t);
-        // an instant A on its own still taps, once the window has gone by
+        // an instant A on its own acts at once, and only once when the window has gone by
         c.footswitchPress (0, t); c.footswitchRelease (0, t);
-        CHECK (c.value (P::DriveVoice) == dv2, "an instant A waits a moment");
+        CHECK (c.value (P::DriveVoice) != dv2, "an instant A acts at once");
         t += 0.25; c.tick (t);
-        CHECK (c.value (P::DriveVoice) != dv2 && ! c.tapping(), "then taps on its own");
+        CHECK (c.value (P::DriveVoice) != dv2 && ! c.tapping(), "and only once");
         tap (0);
         // two instant Bs in a row: the first one taps when the second comes
         c.footswitchPress (1, t); c.footswitchRelease (1, t); t += 0.1;
@@ -3940,6 +4029,8 @@ int main (int argc, char** argv)
         testFloorScreen();
         testPedalJobs();
         testBitrotPedal();
+        testTouchesInAGap();
+        testInstantOn();
         testWatch();
         testPartTails();
         testController();
@@ -3958,6 +4049,7 @@ int main (int argc, char** argv)
         testRunaway();
         testBrake();
         testCapture (capture);
+        if (capture != nullptr) testInstantOn (capture);
         soundbench::run();
     }
     bench (capture);

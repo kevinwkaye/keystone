@@ -329,6 +329,7 @@ struct ParamInfo
     P(WatchRange,     "watch.range",     "Full sweep",    "watch",   "Watch",          Flip,   20,   120,  60,   "°",  "",   Global) \
     P(WatchGlide,     "watch.glide",     "Glide back",    "watch",   "Watch",          Flip,   0.05f, 3,   0.4f, "s",  "",   Global | Log) \
     P(WatchReverse,   "watch.reverse",   "Reverse twist", "watch",   "Watch",          Toggle, 0,    1,    0,    "",   "",   Global) \
+    P(FsAct,          "fs.act",          "Stomps act on",  "footswitches","Timing",    Choice, 0,    1,    0,    "",   "Press|Release", Global) \
     P(FsACycle,       "fs.aCycle",       "Tap A in Grit", "footswitches","This song",  Choice, 0,    3,    0,    "",   "Edge and Drive|Off, Edge, Drive|Off and Edge|Off and Drive", None) \
     P(LightRipple,    "lights.ripple",   "Note ripple",   "lights",  "Pedal lights",   Toggle, 0,    1,    1,    "",   "",   Global) \
     P(LightMeter,     "lights.meter",    "Input meter",   "lights",  "Pedal lights",   Toggle, 0,    1,    1,    "",   "",   Global) \

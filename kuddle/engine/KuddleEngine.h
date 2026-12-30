@@ -60,8 +60,14 @@ struct Params
 // How loud Kevin is playing, learnt from note peaks (the Quack and Speckle lessons):
 // halfway towards a louder note, a third of the way towards a softer one, holding
 // through silence. A swell's peak is where it levels off.
+// Brushing the strings between songs isn't playing (0.7.17): anything 20 dB under your
+// level is ignored until a dozen come in a row with no real note, so a bass or a volume knob
+// turned right down is still learnt. A note far over the level sets it at once.
 struct PlayLevel
 {
+    static constexpr float kTouch = 0.1f, kFloor = 2.0e-3f, kJump = 3.0f;
+    static constexpr int kTouches = 12;
+    int touches = 0;
     float level = 0.05f, riseMax = 0, env = 0, holdLeft = 0;
     float att = 0, rel = 0, holdSamples = 0, stallSamples = 0, sinceRise = 0;
     bool rising = false;
@@ -73,7 +79,7 @@ struct PlayLevel
         stallSamples = 0.25f * sr;
         reset();
     }
-    void reset() { level = 0.05f; riseMax = env = holdLeft = sinceRise = 0; rising = false; }
+    void reset() { level = 0.05f; riseMax = env = holdLeft = sinceRise = 0; rising = false; touches = 0; }
     float process (float x)
     {
         const float a = std::fabs (x);
@@ -81,6 +87,7 @@ struct PlayLevel
         else if (holdLeft > 0) holdLeft -= 1;
         else env = a + (env - a) * rel;
         env = undenorm (env);
+        if (env > level * kJump) { level = env / kJump; touches = 0; }
         if (env > riseMax * 1.02f && env > 1.0e-4f) { riseMax = env; rising = true; sinceRise = 0; }
         else if (rising)
         {
@@ -92,7 +99,9 @@ struct PlayLevel
     }
     void learn (float peak)
     {
-        if (peak < 3.0e-4f) return;
+        if (peak < kFloor) return;   // hum, hiss and handling (about -54 dBFS)
+        if (peak < level * kTouch && ++touches < kTouches) return;
+        touches = 0;
         level += (peak - level) * (peak > level ? 0.5f : 0.333f);
     }
 };
@@ -132,7 +141,7 @@ public:
         det.prepare (sr, 0.045f);
         slowCoef = onePoleCoef (0.03f, sr);
         slowAtt = onePoleCoef (0.002f, sr);
-        onS.setTime (0.02f, sr);
+        onS.setTime (0.006f, sr);
         cutGlide = onePoleCoef (0.003f, sr);
         reset();
     }
@@ -360,7 +369,7 @@ public:
         relCoef = onePoleCoef (0.05f, sr);
         chargeDown = onePoleCoef (3.0f, sr);
         gainGlide = onePoleCoef (0.004f, sr);
-        onS.setTime (0.03f, sr);
+        onS.setTime (0.006f, sr);
         blendS.setTime (0.03f, sr);
         squeezeS.setTime (0.08f, sr);
         makeupS.setTime (0.4f, sr);
@@ -436,7 +445,7 @@ public:
         line.prepare (centre * 2 + 8);
         pre.highShelf (2500.0f, 6.0f, sr, 0.7f);
         de.highShelf (2500.0f, -6.0f, sr, 0.7f);
-        onS.setTime (0.02f, sr);
+        onS.setTime (0.006f, sr);
         pushS.setTime (0.05f, sr);
         reset();
     }
@@ -494,7 +503,7 @@ private:
 class Tone
 {
 public:
-    void prepare (float sr_) { sr = sr_; onS.setTime (0.02f, sr); reset(); }
+    void prepare (float sr_) { sr = sr_; onS.setTime (0.006f, sr); reset(); }
     void reset() { lowS.reset(); mid.reset(); lp.reset(); onS.reset (1); }
     void update (const Params& p)
     {
