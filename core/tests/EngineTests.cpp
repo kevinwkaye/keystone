@@ -1765,14 +1765,6 @@ static void testBitrotPedal()
         const double d = maxDiff (render (a, in), render (b, in));
         CHECK (d < 1.0e-4, "Rev, pedal not moved yet: the song's saved Bitrot (%.6f)", d);
     }
-    // Rev: the toe pitches the oscillator up
-    {
-        Engine heel, toe; setup (heel, 1); setup (toe, 1);
-        for (Engine* e : { &heel, &toe }) { e->setParam (P::BitrotSquare, 0); e->setParam (P::BitrotSub, 0); e->setParam (P::BitrotOsc, 1); e->setParam (P::BitrotClean, 0); }
-        heel.setPedal (0.0f); toe.setPedal (1.0f);
-        const double up = tiltDb (render (toe, in), from) - tiltDb (render (heel, in), from);
-        CHECK (up > 10, "Rev: the toe moves the synth's energy up (2.5 kHz against 150 Hz rises %.1f dB)", up);
-    }
     // Sweep: the heel closes the top, the toe opens it; Peak lifts the cutoff
     {
         Engine heel, toe; setup (heel, 2); setup (toe, 2);
@@ -1801,31 +1793,47 @@ static void testBitrotPedal()
         const double open = bandDb (render (toe, in), 2500, from) - bandDb (render (heel, in), 2500, from);
         CHECK (open > 20, "Rev and sweep: the toe is higher and open (+%.1f dB at 2.5 kHz)", open);
     }
-    // Rev with the oscillator turned off (Kevin's saved default): the pedal still revs (0.7.11)
+    // Rev (0.7.16): a resonant filter sweep on the synth. The ring travels with the pedal, and
+    // it never brings in an oscillator the song has turned off (0.7.11 did)
     {
-        // share of the sound above about 600 Hz, in dB
-        auto upper = [&] (const std::vector<float>& y)
+        auto run = [&] (int cfg, float pos, float peak)
         {
-            const double a = std::exp (-2 * M_PI * 600.0 / kSr);
-            double l1 = 0, l2 = 0, all = 1e-20, hi = 1e-20;
-            for (size_t i = from; i < y.size(); ++i)
-            {
-                l1 += (1 - a) * (y[i] - l1); l2 += (1 - a) * (l1 - l2);
-                const double h = y[i] - l2;
-                all += (double) y[i] * y[i]; hi += h * h;
-            }
-            return 10 * std::log10 (hi / all);
+            Engine e; setup (e, cfg); e.setParam (P::BitrotOsc, 0); e.setParam (P::BitrotClean, 0); e.setParam (P::BitrotPeak, peak);
+            if (cfg) e.setPedal (pos);
+            return render (e, in);
         };
-        auto run = [&] (float osc, float pos, bool revOn)
+        // power in a band around f
+        auto band = [&] (const std::vector<float>& y, float f)
         {
-            Engine e; setup (e, revOn ? 1 : 0); e.setParam (P::BitrotOsc, osc); e.setParam (P::BitrotClean, 0);
-            if (revOn) e.setPedal (pos);
-            return upper (render (e, in));
+            Svf s; s.set (f, 0.8f, (float) kSr);
+            double sum = 1e-20; float lp, bp;
+            for (size_t i = 0; i < y.size(); ++i) { s.process (y[i], lp, bp); if (i >= from) sum += (double) bp * bp; }
+            return 10 * std::log10 (sum);
         };
-        const double heel = run (0, 0, true), toe = run (0, 1, true), saved = run (0, 0, false);
-        // (on 0.7.10 this was +0.0: nothing to bend; with the oscillator at 50% Rev gives +3.4)
-        CHECK (toe - heel > 3, "Rev, oscillator off: the toe still revs the synth up (+%.1f dB above 600 Hz)", toe - heel);
-        CHECK (std::fabs (heel - saved) < 1.0, "Rev, oscillator off: the heel is the song's own sound (%+.2f dB)", heel - saved);
+        const auto saved = run (0, 0, 0.5f), heel = run (1, 0, 0.5f), toe = run (1, 1, 0.5f);
+        CHECK (band (saved, 1200) - band (heel, 1200) > 10, "Rev: the heel is closed (1.2 kHz %.1f dB under the saved sound)", band (saved, 1200) - band (heel, 1200));
+        CHECK (std::fabs (band (toe, 1200) - band (saved, 1200)) < 3, "Rev, oscillator off: the toe is the song's own voices, nothing added (%+.1f dB at 1.2 kHz)", band (toe, 1200) - band (saved, 1200));
+        for (float pos : { 0.35f, 0.5f, 0.65f })
+        {
+            const float fc = 150.0f * std::pow (40.0f, pos);
+            const double up = band (run (1, pos, 0.5f), fc) - band (saved, fc), more = band (run (1, pos, 1.0f), fc) - band (run (1, pos, 0.0f), fc);
+            CHECK (up > 4, "Rev at %.0f%%: rings at %.0f Hz (%+.1f dB over the saved sound)", pos * 100, fc, up);
+            CHECK (more > 6, "Rev at %.0f%%: Peak sets how hard (%.1f dB from none to full)", pos * 100, more);
+        }
+        double worst = 0;
+        for (float pos : { 0.0f, 0.2f, 0.5f, 1.0f }) for (float x : run (1, pos, 1.0f)) worst = std::max (worst, (double) std::fabs (x));
+        CHECK (worst < 1.5, "Rev with Peak full stays in bounds (peak %.2f)", worst);
+    }
+    // Rev and sweep still bends the oscillator when the song has it up
+    {
+        auto run = [&] (int cfg)
+        {
+            Engine e; setup (e, cfg); e.setParam (P::BitrotClean, 0); e.setParam (P::BitrotSquare, 0); e.setParam (P::BitrotSub, 0); e.setParam (P::BitrotOsc, 1);
+            e.setPedal (1.0f);
+            return tiltDb (render (e, in), from);
+        };
+        const double up = run (3) - run (1);
+        CHECK (up > 6, "Rev and sweep: the oscillator climbs, Rev leaves it be (%.1f dB brighter)", up);
     }
     // Corrupt and Morph change the sound from heel to toe
     for (int cfg : { 4, 5 })
@@ -1870,7 +1878,7 @@ static void testWatch()
     const auto dir = std::filesystem::temp_directory_path() / "keystone_watch_test";
     { std::error_code ec; std::filesystem::remove_all (dir, ec); }
     std::filesystem::create_directories (dir);
-    std::ofstream (dir / "setlist.json") << R"({"version":7,"current":0,"songs":[{"name":"Revver","values":{"bitrot.on":1,"bitrot.pedal":1}}]})";
+    std::ofstream (dir / "setlist.json") << R"({"version":7,"current":0,"songs":[{"name":"Revver","values":{"bitrot.on":1,"bitrot.pedal":4,"bitrot.corrupt":0}}]})";
     Engine e; e.prepare (kSr, 64);
     Controller c (e, dir.string(), (dir / "caps").string());
     c.load();
@@ -1890,7 +1898,7 @@ static void testWatch()
     c.handleMessage (R"({"t":"tuner","on":false})", none);
     for (int i = 0; i < 4; ++i) { e.process (std::vector<float> (64).data(), std::vector<float> (64).data(), 64); }
 
-    // Reach: 30 degrees away with a 60 degree sweep is halfway
+    // Reach: 30 degrees away with a 60 degree sweep is halfway (on Corrupt, the plain one)
     wrist (1, 0, 0, 0);
     press();
     CHECK (c.watchLive() && ! c.tunerOn(), "watch connected: hold C goes live, no tuner");
@@ -1901,7 +1909,7 @@ static void testWatch()
     const float h2 = (float) (16.5 * M_PI / 180.0);   // 33 degrees, 30 past the dead zone
     wrist (std::cos (h2), std::sin (h2), 0, 0);
     auto m = e.meters();
-    CHECK (m.pedalTarget == (int) PedalJob::Bitrot && std::fabs (m.bitrot - 0.5f) < 0.01f, "Reach: 30 degrees past the dead zone puts Rev at %.2f (mark 0.50)", m.bitrot);
+    CHECK (m.pedalTarget == (int) PedalJob::Bitrot && std::fabs (m.bitrot - 0.5f) < 0.01f, "Reach: 30 degrees past the dead zone puts Corrupt at %.2f (mark 0.50)", m.bitrot);
     wrist (std::cos (h2), -std::sin (h2), 0, 0);     // the other way: still away
     CHECK (std::fabs (e.meters().bitrot - 0.5f) < 0.01f, "Reach: away in any direction counts the same (%.2f)", e.meters().bitrot);
     wrist (std::cos (h), 0, std::sin (h), 0);        // a twist about the forearm doesn't move it
@@ -1930,28 +1938,32 @@ static void testWatch()
 
 
 
-    // Sweep, untouched: holding C leaves the filter off, moving closes it, letting go opens it
+    // Sweep and Rev, untouched: holding C leaves the filter off, moving closes it, letting go opens it
     c.setValue (P::WatchMotion, 0);
-    c.setValue (P::BitrotPedal, 2);
+    for (int cfg : { 2, 1 })
+    {
+    const char* nm = cfg == 2 ? "Sweep" : "Rev";
+    c.setValue (P::BitrotPedal, (float) cfg);
     e.releaseJob (PedalJob::Bitrot);
     press();
     wrist (1, 0, 0, 0);
     wrist (1, 0, 0, 0);
     {
         const auto mj = c.meterJson (0, 64, kSr, 0);
-        CHECK (! e.meters().bitrotActive && mj.find ("\"jobv\":0.5") == std::string::npos, "Sweep, hold C, arm still: the job and the filter stay as they were");
+        CHECK (! e.meters().bitrotActive && mj.find ("\"jobv\":0.5") == std::string::npos, "%s, hold C, arm still: the job and the filter stay as they were", nm);
     }
     wrist (std::cos (h2), std::sin (h2), 0, 0);
     {
         const auto mj = c.meterJson (0, 64, kSr, 0);
         CHECK (mj.find ("\"jobv\":0.5") != std::string::npos && ! e.meters().bitrotActive,
-               "Sweep: 30 degrees closes the filter halfway (the watch shows 50), the pedal's job untouched");
+               "%s: 30 degrees closes the filter halfway (the watch shows 50), the pedal's job untouched", nm);
     }
     release();
     settle();
     {
         const auto mj = c.meterJson (0, 64, kSr, 0);
-        CHECK (mj.find ("\"jobv\":0.5") == std::string::npos && ! e.meters().bitrotActive, "Sweep: let go and the filter opens back to the saved sound");
+        CHECK (mj.find ("\"jobv\":0.5") == std::string::npos && ! e.meters().bitrotActive, "%s: let go and the filter opens back to the saved sound", nm);
+    }
     }
     c.setValue (P::BitrotPedal, 1);
 

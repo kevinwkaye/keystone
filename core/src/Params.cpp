@@ -45,7 +45,7 @@ const char* showIf (P p)
         case P::BitrotSubMix: return "bitrot.subRoot=1";
         case P::BitrotFloorHz: return "bitrot.floor=1";
         case P::BitrotFmDepth: return "bitrot.fm=1";
-        case P::BitrotPeak: return "bitrot.pedal=2|3";
+        case P::BitrotPeak: return "bitrot.pedal=1|2|3";
         case P::WatchReverse: return "watch.motion=1";
         default: return "";
     }

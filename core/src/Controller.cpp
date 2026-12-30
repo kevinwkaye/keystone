@@ -86,7 +86,7 @@ struct Controller::State
     float watchFrom = 0, watchNow = 0, watchGlideFrom = 0;   // from: where it glides back to
     float watchT = 0;                  // how far the arm has moved, 0 to 1 of the sweep
     bool watchWasOn = false, watchHelloed = false;
-    bool watchSplit = false;           // Sweep, Rev and sweep: Rev up, the filter down
+    bool watchSplit = false;           // Rev, Sweep, Rev and sweep: Rev up, the filter down
     float watchRevFrom = 0, watchCutFrom = 1;
     double watchGlideAt = 0;
     float watchRef[4] = { 1, 0, 0, 0 };
@@ -1339,11 +1339,11 @@ void Controller::watchStart()
     s->watchWasActive = engine.jobActive (job);
     float from = engine.jobValue (job);
     const int cfg = (int) std::lround (value (P::BitrotPedal));
-    s->watchSplit = job == PedalJob::Bitrot && (cfg == 2 || cfg == 3);
+    s->watchSplit = job == PedalJob::Bitrot && cfg >= 1 && cfg <= 3;
     if (s->watchSplit)
     {
-        // Sweep and Rev and sweep: from where they are, the filter closes as the arm moves
-        // (and Rev rises); untouched, that's Rev at the song's Bend and the filter open
+        // Rev, Sweep and Rev and sweep: from where they are, the filter closes as the arm moves
+        // (and Rev's resonance rises); untouched, that's the filter open
         s->watchRevFrom = s->watchWasActive ? from : 0.0f;
         s->watchCutFrom = s->watchWasActive ? from : 1.0f;
     }

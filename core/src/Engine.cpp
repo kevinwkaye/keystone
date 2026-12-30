@@ -606,10 +606,13 @@ void Engine::process (const float* in, float* out, int numSamples)
             else d.bitPedalFresh = true;
             const float bp = d.bitPedal;
             auto set = [&] (P p, float x) { d.v[(size_t) p] = x; };
-            const bool rev = bitPedal == 1 || bitPedal == 3, sweep = bitPedal == 2 || bitPedal == 3;
-            // the watch on Sweep or Rev and sweep: Rev rises and the filter closes from where
-            // they were, each on its own glide
-            const bool wb = bitOwnsPedal && sweep && watchBit.load();
+            // Rev, Sweep and Rev and sweep all work the resonant low-pass (Rev since 0.7.16).
+            // Rev: the pedal opens it and brings its resonance up with it. Sweep: the resonance
+            // stays at Peak. Rev and sweep: Rev, and the oscillator (if the song has it up) bends
+            const bool filt = bitPedal >= 1 && bitPedal <= 3, revRes = bitPedal == 1 || bitPedal == 3;
+            // the watch on any of those: Rev rises and the filter closes from where they were,
+            // each on its own glide
+            const bool wb = filt && watchBit.load();
             const float a = 1.0f - std::exp (-(float) n / (0.02f * d.sr));
             if (wb)
             {
@@ -621,28 +624,17 @@ void Engine::process (const float* in, float* out, int numSamples)
             // the level match holds still while the watch is working Bitrot, so a gesture
             // isn't followed by the level swelling back
             d.bitHold = bitOwnsPedal && watchMoving.load();
-            // Rev bends the oscillator, so with the oscillator turned off (Kevin's saved default
-            // since 0.7.10) it had nothing to bend and the pedal did nothing. The oscillator now
-            // rises with the rev: the heel is the song's sound, the toe has it at the loudest
-            // voice's level (0.7.11)
-            auto revOsc = [&] (float r)
+            const float peak = V (v, P::BitrotPeak);
+            auto ring = [&] (float r) { return revRes ? peak * std::sqrt (clampf (r, 0.0f, 1.0f)) : peak; };
+            const float revNow = wb ? d.wRev : bp, cutNow = wb ? d.wCut : bp;
+            const bool filtOn = wb ? d.wCut < 0.995f : bpOn && filt;
+            // 150 Hz closed to 6 kHz open, on the synth alone
+            d.bitrot.setSweep (filtOn, 150.0f * std::pow (40.0f, cutNow), ring (revNow));
+            if (bitPedal == 3 && (wb || bpOn))
             {
-                const float o = V (v, P::BitrotOsc);
-                const float top = std::max ({ V (v, P::BitrotSquare), V (v, P::BitrotSub), 0.3f });
-                if (o < top) set (P::BitrotOsc, o + (top - o) * std::sqrt (clampf (r, 0.0f, 1.0f)));
-            };
-            if (wb)
-            {
+                // the song's own Bend, up to three octaves
                 const float b0 = V (v, P::BitrotBend);
-                if (bitPedal == 3) { set (P::BitrotBend, b0 + (1.0f - b0) * d.wRev); revOsc (d.wRev); }
-                d.bitrot.setSweep (d.wCut < 0.995f, 150.0f * std::pow (40.0f, d.wCut), V (v, P::BitrotPeak));
-            }
-            if (bpOn && rev && ! wb)
-            {
-                // heel: the song's own Bend; toe: three octaves up
-                const float b0 = V (v, P::BitrotBend);
-                set (P::BitrotBend, b0 + (1.0f - b0) * bp);
-                revOsc (bp);
+                set (P::BitrotBend, b0 + (1.0f - b0) * revNow);
             }
             if (bpOn && bitPedal == 4) set (P::BitrotCorrupt, bp);   // heel tight, toe wild
             if (bpOn && bitPedal == 5)
@@ -655,8 +647,6 @@ void Engine::process (const float* in, float* out, int numSamples)
                 set (P::BitrotSquare, top * std::sqrt (clampf (1.0f - std::fabs (x - 1.0f), 0.0f, 1.0f)));
                 set (P::BitrotOsc, top * std::sqrt (clampf (x - 1.0f, 0.0f, 1.0f)));
             }
-            // Sweep: a resonant low-pass on the synth alone, 150 Hz at the heel to 6 kHz at the toe
-            if (! wb) d.bitrot.setSweep (bpOn && sweep, 150.0f * std::pow (40.0f, bp), V (v, P::BitrotPeak));
         }
         const float wahPos = job[1].active.load() ? job[1].value.load() : 0.5f;
         float volGain = 1.0f;

@@ -259,27 +259,29 @@ public:
     float lock() const { return eng.uiLock.load (std::memory_order_relaxed); }
     bool sounding() const { return eng.gate(); }   // its gate is open: a note is playing
 
-    // The pedal's Sweep: a resonant low-pass on the synth alone. Two state variable stages,
-    // the second carrying the resonance, so it closes steeply and squeals at the cutoff
-    // with Peak up. Fades in and out over 20 ms, so switching it never clicks.
+    // The pedal's filter (Rev, Sweep): a resonant low-pass on the synth alone. Two state
+    // variable stages, the second carrying the resonance, so it closes steeply and rings at
+    // the cutoff. Peak 0 is flat, 50% rings about 11 dB, full about 17 (0.7.16: at 50% it used
+    // to sit 6 dB under, so there was no resonance to hear). It eases off below 400 Hz so the
+    // closed end never booms. Fades in and out over 20 ms, so switching it never clicks.
     void setSweep (bool on, float cutoffHz, float peak)
     {
         sweepMix.set (on ? 1.0f : 0.0f);
         hzWant = std::log (clampf (cutoffHz, 40.0f, 12000.0f));
-        res = 0.15f + 0.8f * clampf (peak, 0.0f, 1.0f);
+        qWant = std::pow (10.0f, std::pow (clampf (peak, 0.0f, 1.0f), 0.5f));
     }
     void sweep (float* buf, int n)
     {
-        if (sweepMix.target <= 0.0f && sweepMix.current() < 1.0e-4f) { lpA.reset(); lpB.reset(); hzNow = hzWant; return; }
-        // a resonant peak adds level, so trim back what it adds at the top of Peak
-        const float trim = 1.0f / (1.0f + 1.6f * res * res);
+        if (sweepMix.target <= 0.0f && sweepMix.current() < 1.0e-4f) { lpA.reset(); lpB.reset(); hzNow = hzWant; qNow = qWant; return; }
         for (int at = 0; at < n; at += kCoefEvery)
         {
             const int m = std::min (kCoefEvery, n - at);
-            for (int i = 0; i < m; ++i) hzNow = hzWant + (hzNow - hzWant) * hzGlide;
+            for (int i = 0; i < m; ++i) { hzNow = hzWant + (hzNow - hzWant) * hzGlide; qNow = qWant + (qNow - qWant) * hzGlide; }
             const float f = std::exp (hzNow);
-            lpA.set (f, 0.0f, sr);
-            lpB.set (f, res, sr);
+            const float q = 1.0f + (qNow - 1.0f) * clampf (f / 400.0f, 0.0f, 1.0f);
+            lpA.set (f, (2.0f - 1.4142f) / 1.9f, sr);
+            lpB.set (f, (2.0f - 1.0f / q) / 1.9f, sr);
+            const float trim = 1.0f / (1.0f + 0.04f * (q - 1.0f));   // the ring adds level: give a little back
             for (int i = at; i < at + m; ++i)
             {
                 float a, b, c, e;
@@ -296,7 +298,7 @@ private:
     static constexpr int kCoefEvery = 16;
     static constexpr float kTidyHz = 250.0f, kTidyDb = -4.0f;
     Biquad tidy;
-    float sr = 48000.0f, hzWant = 8.7f, hzNow = 8.7f, hzGlide = 0.0f, res = 0.55f;
+    float sr = 48000.0f, hzWant = 8.7f, hzNow = 8.7f, hzGlide = 0.0f, qWant = 1.0f, qNow = 1.0f;
     Svf lpA, lpB;
     Smoothed sweepMix;
     bit::BitrotEngine eng;

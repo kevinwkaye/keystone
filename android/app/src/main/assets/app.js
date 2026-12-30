@@ -1195,7 +1195,7 @@ var KS = (function () {
   var JOBS = ['Dirt blend', 'Wah', 'Volume', 'Bloom', 'Bitrot'];
   // Bitrot's pedal configurations (Pedal does), heel and toe
   var BIT_PEDAL = [null,
-    { name: 'Rev', zones: ['Song bend', '', '3 oct up'] },
+    { name: 'Rev', zones: ['Closed', '', 'Open, ringing'] },
     { name: 'Sweep', zones: ['Closed', '', 'Open'] },
     { name: 'Rev and sweep', zones: ['Low, closed', '', 'High, open'] },
     { name: 'Corrupt', zones: ['Tight', '', 'Wild'] },
